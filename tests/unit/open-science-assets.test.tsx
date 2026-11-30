@@ -38,7 +38,7 @@ describe('Open-Science design assets', () => {
     expect(existsSync(join(publicDir, 'open-science/overview.html'))).toBe(true)
     expect(existsSync(join(publicDir, 'open-science/overview-corporate.html'))).toBe(true)
     // Preserve shared corporate assets and include current product captures and the research film.
-    expect(readdirSync(join(publicDir, 'open-science/assets')).length).toBe(107)
+    expect(readdirSync(join(publicDir, 'open-science/assets')).length).toBe(108)
     for (const file of [
       'open-science.css',
       'open-science-content.tsx',
