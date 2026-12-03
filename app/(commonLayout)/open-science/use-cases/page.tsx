@@ -57,11 +57,7 @@ type PageProps = {
 
 export default async function OpenScienceUseCasesPage({ searchParams }: PageProps) {
   const params = await searchParams
-  const manifest = await fetchUseCaseList()
-  // New cases are appended to the manifest. Show those first before filtering
-  // or revealing batches, without mutating the shared cached snapshot.
-  // The manifest has no publication dates; this is reverse source order.
-  const useCases = manifest ? [...manifest].reverse() : null
+  const useCases = await fetchUseCaseList()
   const featured = (useCases ?? [])
     .flatMap((item) =>
       item.labManifestUrl ? [{ ...item, labManifestUrl: item.labManifestUrl }] : []

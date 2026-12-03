@@ -32,14 +32,14 @@ test('server-renders gallery structured data from visible page content', async (
   })
 })
 
-test('server-renders appended cases first without mutating the source snapshot', async () => {
+test('server-renders the first six cases in published order without mutating the source snapshot', async () => {
   result = entries
   const html = await render()
-  expect(html).toContain('href="/open-science/use-cases/research-15"')
-  expect(html).toContain('href="/open-science/use-cases/research-10"')
-  expect(html).not.toContain('href="/open-science/use-cases/research-9"')
-  expect(html.indexOf('title="Research case 15"')).toBeLessThan(
-    html.indexOf('title="Research case 14"')
+  expect(html).toContain('href="/open-science/use-cases/research-1"')
+  expect(html).toContain('href="/open-science/use-cases/research-6"')
+  expect(html).not.toContain('href="/open-science/use-cases/research-7"')
+  expect(html.indexOf('title="Research case 1"')).toBeLessThan(
+    html.indexOf('title="Research case 2"')
   )
   expect(result.map((entry) => entry.slug)).toEqual(
     Array.from({ length: 15 }, (_, index) => `research-${index + 1}`)
@@ -60,7 +60,7 @@ test('old page links reveal cumulative batches and clamp invalid or excessive pa
   }
   const last = await render('3')
   const titles = [...last.matchAll(/title="Research case (\d+)"/g)].map((match) => Number(match[1]))
-  expect(titles).toEqual(Array.from({ length: 15 }, (_, index) => 15 - index))
+  expect(titles).toEqual(Array.from({ length: 15 }, (_, index) => index + 1))
   expect(last).toContain('All use cases loaded')
   expect(last).not.toContain('Load more use cases')
   expect(last).toContain('href="/open-science/use-cases/research-1"')
@@ -115,7 +115,7 @@ test('derives the category strip from catalog fields and filters by URL param', 
   const filtered = await render(undefined, 'science')
   expect(filtered).toContain('href="/open-science/use-cases/a"')
   expect(filtered).toContain('href="/open-science/use-cases/b"')
-  expect(filtered.indexOf('title="Beta"')).toBeLessThan(filtered.indexOf('title="Alpha"'))
+  expect(filtered.indexOf('title="Alpha"')).toBeLessThan(filtered.indexOf('title="Beta"'))
   expect(filtered).not.toContain('href="/open-science/use-cases/c"')
   expect(filtered).not.toContain('href="/open-science/use-cases/d"')
   // The gallery counter describes the filtered view.
