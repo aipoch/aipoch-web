@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { expect as browserExpect, chromium, devices } from '@playwright/test'
+import { getUseCaseOverviewLastModified } from '../../lib/use-case-overview-page-metadata'
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
 import { verifyImportPreparation } from './use-case-import-browser'
 import {
@@ -539,11 +540,12 @@ describe('mock development end to end', () => {
     const first = await fetch(pageUrl)
     expect(first.status).toBe(200)
     const html = await renderedHtml(first)
-    expect(html).toContain(manifestSample[14].title)
-    expect(html).toContain('Extended%20Gallery%20Case%206')
-    expect(html).not.toContain(manifestSample[14].cover.sha256)
+    expect(html).toContain(manifestSample[0].title)
+    expect(html).not.toContain(manifestSample[0].cover.sha256)
     expect(html).not.toContain(manifestSample[6].title)
-    expect(html).toContain('/extended-gallery-case-6/Extended%20Gallery')
+    expect(html).toContain(
+      `/${manifestSample[0].name}/${encodeURIComponent(manifestSample[0].cover.file_name)}`
+    )
     await (await fetch(pageUrl)).text()
     await eventually(async () => (await stats()).notModified > 0)
     expect((await stats()).lastValidator).toMatch(/^"use-case-manifest-/)
@@ -551,9 +553,9 @@ describe('mock development end to end', () => {
     // The response uses its old snapshot even when S3 needs time to return a new body.
     await update({ titleSuffix: ' Updated', delayMs: 1000 })
     const stale = await renderedHtml(await fetch(pageUrl))
-    expect(stale).not.toContain(`${manifestSample[14].title} Updated`)
+    expect(stale).not.toContain(`${manifestSample[0].title} Updated`)
     await eventually(async () =>
-      (await renderedHtml(await fetch(pageUrl))).includes(`${manifestSample[14].title} Updated`)
+      (await renderedHtml(await fetch(pageUrl))).includes(`${manifestSample[0].title} Updated`)
     )
 
     // HTTP and HTTP-200 JSON failures must both preserve the SSR snapshot.
@@ -563,7 +565,7 @@ describe('mock development end to end', () => {
       await (await fetch(pageUrl)).text()
       await eventually(async () => (await stats()).requests > beforeFailure)
       expect(await renderedHtml(await fetch(pageUrl))).toContain(
-        `${manifestSample[14].title} Updated`
+        `${manifestSample[0].title} Updated`
       )
     }
 
@@ -573,7 +575,7 @@ describe('mock development end to end', () => {
     )
     await update({})
     await eventually(async () =>
-      (await renderedHtml(await fetch(pageUrl))).includes(manifestSample[14].title)
+      (await renderedHtml(await fetch(pageUrl))).includes(manifestSample[0].title)
     )
   }, 120000)
 
@@ -584,7 +586,7 @@ describe('mock development end to end', () => {
       const context = await browser.newContext({ javaScriptEnabled: false })
       const page = await context.newPage()
       await page.goto(`${web}/open-science/use-cases`)
-      await page.getByRole('heading', { name: manifestSample[14].title, exact: true }).waitFor()
+      await page.getByRole('heading', { name: manifestSample[0].title, exact: true }).waitFor()
       expect(await page.locator('main img').count()).toBe(6)
       await browserExpect(page.locator('main img').first()).toHaveCSS('opacity', '1')
       expect(
@@ -654,7 +656,7 @@ describe('mock development end to end', () => {
       const sitemap = (await (await fetch(`${web}/sitemap.xml`)).text()).replace(/>\s+</g, '><')
       for (const item of manifestSample) {
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}</loc><lastmod>2026-11-19T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}</loc><lastmod>${getUseCaseOverviewLastModified(item.name)}T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
           `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-11-02T00:00:00.000Z</lastmod>`
@@ -832,7 +834,7 @@ describe('mock development end to end', () => {
       await page.goto(`${web}/open-science/use-cases/${item.name}/replay`)
       await page.getByRole('alert').filter({ hasText: 'Research package not found.' }).waitFor()
       await update('normal')
-      await waitForCatalog(manifestSample[14].title)
+      await waitForCatalog(manifestSample[0].title)
       await page.getByRole('button', { name: 'Retry', exact: true }).click()
       await page.getByText(`Local sample replay for ${item.title}.`, { exact: true }).waitFor()
       expect(requests.some((url) => url.includes('/replay/dot-science'))).toBe(false)
@@ -1445,7 +1447,11 @@ describe('mock development end to end', () => {
         const grid = page.getByTestId('use-case-grid')
         await page.getByRole('link', { name: 'Load more use cases' }).scrollIntoViewIfNeeded()
         await browserExpect(grid.locator('h2')).toHaveCount(10)
-        const card = grid.getByRole('link', { name: manifestSample[0].title, exact: true })
+        const lastScienceCase = manifestSample
+          .filter((item) => item.catalog_name === 'science')
+          .at(-1)
+        if (!lastScienceCase) throw new Error('Expected a science case')
+        const card = grid.getByRole('link', { name: lastScienceCase.title, exact: true })
         await card.scrollIntoViewIfNeeded()
         // Let the visible covers settle before recording the actual departure position.
         await browserExpect
@@ -1473,7 +1479,7 @@ describe('mock development end to end', () => {
           Number(sessionStorage.getItem('test-gallery-departure-y'))
         )
         expect(originalY).toBeGreaterThan(500)
-        await browserExpect(page.locator('main h1').first()).toHaveText(manifestSample[0].title, {
+        await browserExpect(page.locator('main h1').first()).toHaveText(lastScienceCase.title, {
           timeout: 30000
         })
         await page.reload()
@@ -1484,7 +1490,7 @@ describe('mock development end to end', () => {
           .poll(() => page.evaluate((y) => Math.abs(window.scrollY - y), originalY))
           .toBeLessThan(3)
         await page.goForward()
-        await browserExpect(page.locator('main h1').first()).toHaveText(manifestSample[0].title)
+        await browserExpect(page.locator('main h1').first()).toHaveText(lastScienceCase.title)
         await page.getByRole('link', { name: '← Use Cases', exact: true }).click()
         await browserExpect(page).toHaveURL(listUrl)
         await browserExpect(grid.locator('h2')).toHaveCount(10)
@@ -1555,14 +1561,14 @@ describe('mock development end to end', () => {
       const browser = await chromium.launch()
       try {
         const page = await browser.newPage()
-        const cover = manifestSample[14]
+        const cover = manifestSample[0]
         await page.route(
           `**/use-case-manifest/${cover.name}/${encodeURIComponent(cover.cover.file_name)}`,
           (route) => route.abort()
         )
         await page.goto(`${web}/open-science/use-cases`)
 
-        const firstCard = page.getByRole('link', { name: manifestSample[14].title, exact: true })
+        const firstCard = page.getByRole('link', { name: manifestSample[0].title, exact: true })
         const placeholder = firstCard.getByTestId('use-case-cover-placeholder')
         await browserExpect(placeholder).toBeVisible()
         await browserExpect(firstCard.getByRole('img')).toHaveCount(0)
@@ -1595,10 +1601,7 @@ describe('mock development end to end', () => {
         await page.goto(`${web}/open-science/use-cases`)
         const grid = page.getByTestId('use-case-grid')
         await browserExpect(grid.locator('h2')).toHaveText(
-          manifestSample
-            .slice(-6)
-            .reverse()
-            .map((item) => item.title)
+          manifestSample.slice(0, 6).map((item) => item.title)
         )
         await browserExpect(page.getByRole('navigation', { name: 'Use case pages' })).toHaveCount(0)
         const geometry = await grid.evaluate((element) => {
@@ -1639,9 +1642,7 @@ describe('mock development end to end', () => {
           await loadMore.scrollIntoViewIfNeeded()
           await page.waitForTimeout(300)
         }
-        await browserExpect(grid.locator('h2')).toHaveText(
-          [...manifestSample].reverse().map((item) => item.title)
-        )
+        await browserExpect(grid.locator('h2')).toHaveText(manifestSample.map((item) => item.title))
         await browserExpect(page.getByText('All use cases loaded', { exact: true })).toBeVisible()
         await browserExpect(page.getByRole('status')).toContainText('Showing 15 of 15 use cases')
         expect(
@@ -1666,9 +1667,7 @@ describe('mock development end to end', () => {
         ).toHaveText(manifestSample[6].title, { timeout: 30000 })
         // Back restores the expanded window from this visit's saved view state.
         await page.goBack()
-        await browserExpect(grid.locator('h2')).toHaveText(
-          [...manifestSample].reverse().map((item) => item.title)
-        )
+        await browserExpect(grid.locator('h2')).toHaveText(manifestSample.map((item) => item.title))
         expect(page.url()).toBe(`${web}/open-science/use-cases`)
       } finally {
         await browser.close()
@@ -1733,18 +1732,20 @@ describe('mock development end to end', () => {
       // The grid filters to the selected catalog (science has 10 entries now):
       // the first batch shows, and no Health & Climate case appears.
       await browserExpect(
-        page.getByTestId('use-case-grid').getByRole('link', { name: 'Extended Gallery Case 6' })
+        page
+          .getByTestId('use-case-grid')
+          .getByRole('link', { name: manifestSample[0].title, exact: true })
       ).toBeVisible()
       await browserExpect(
         page.getByTestId('use-case-grid').getByRole('link', { name: /Can GLP-1/ })
       ).toHaveCount(0)
       await page.getByRole('link', { name: /All areas/ }).click()
       await page.waitForURL('**/open-science/use-cases')
-      // Unfiltered again: the latest appended case remains first.
+      // Unfiltered again: the first published entry remains first.
       await browserExpect(
         page
           .getByTestId('use-case-grid')
-          .getByRole('link', { name: manifestSample[14].title, exact: true })
+          .getByRole('link', { name: manifestSample[0].title, exact: true })
       ).toBeVisible()
       // The first pill starts where the grid's first card starts.
       const stripX = await strip.evaluate((element) => element.getBoundingClientRect().x)
