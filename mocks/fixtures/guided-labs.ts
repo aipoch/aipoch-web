@@ -28,7 +28,7 @@ export const labDescriptor = {
   assets: []
 }
 
-export const guidedLabFixtures: UseCaseManifestItem[] = samples.slice(0, 5).map((item) => ({
+export const guidedLabFixtures: UseCaseManifestItem[] = samples.slice(0, 6).map((item) => ({
   ...item,
   experience: { path: `3D Lab/${item.name}/experience`, revision: 'a'.repeat(40) },
   catalog: '3D Lab',

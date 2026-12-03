@@ -14,6 +14,12 @@ mock.module('@/service/open-science-use-cases.server', () => ({
       title: 'Interactive Lab',
       labManifestUrl: 'https://assets.example/interactive-lab/lab.json'
     },
+    {
+      slug: 'invariant-subspace-laboratory',
+      title: 'Invariant Subspace Problem — Independent Proof Verification',
+      labManifestUrl: 'https://assets.example/invariant-subspace-laboratory/lab.json'
+    },
+    { slug: 'a-million-examples-is-that-a-proof', title: 'A Million Examples - Is That a Proof' },
     { slug: 'how-far-has-ai-drug-discovery-really-gotten', title: 'Drug discovery' },
     { slug: '99-pure-does-molecular-handedness-matter', title: 'Molecular handedness' },
     { slug: 'diet-diversity-does-the-gut-microbiome-differ', title: 'Diet Diversity' },
@@ -108,6 +114,10 @@ describe('sitemap', () => {
       ['/open-science/use-cases/99-pure-does-molecular-handedness-matter', '2026-12-03'],
       ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-11-02'],
       ['/open-science/use-cases', '2026-12-03'],
+      ['/open-science/use-cases/invariant-subspace-laboratory', '2026-12-03'],
+      ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-03'],
+      ['/open-science/use-cases/a-million-examples-is-that-a-proof', '2026-12-03'],
+      ['/open-science/use-cases/a-million-examples-is-that-a-proof/replay', '2026-11-02'],
       ['/open-science/use-cases/interactive-lab', '2026-11-25'],
       ['/open-science/use-cases/interactive-lab/replay', '2026-11-25'],
       ['/open-science/use-cases/diet-diversity-does-the-gut-microbiome-differ', '2026-12-03'],
