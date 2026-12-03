@@ -94,3 +94,43 @@ test('uses distinct real screenshots for workspace and execution features', asyn
     }
   }
 })
+
+test('shows the Plan sidebar and image annotation with correctly sized full captures', async () => {
+  const overview = await readFile(overviewPath, 'utf8')
+  const embedded = overview.match(/const documents=(\{zh:[\s\S]*?\});\nconst frames=/)
+  if (!embedded) throw new Error('Missing bilingual overview documents')
+  const documents = runInNewContext(`(${embedded[1]})`) as { zh: string; en: string }
+
+  for (const document of Object.values(documents)) {
+    const plan = document.match(/id="journey-panel-4"[\s\S]*?(?=<div class="journey-panel)/)?.[0]
+    const annotation = document.match(
+      /id="journey-panel-5"[\s\S]*?(?=<div class="journey-panel)/
+    )?.[0]
+    expect(plan).toContain('/open-science/assets/b9044b9da27412d6.png')
+    expect(plan).toContain('Session Plan')
+    expect(plan).toContain('data-full-width="1728" data-full-height="1146"')
+    expect(annotation).toContain('/open-science/assets/80d177354028b914.jpg')
+    expect(annotation).toContain('Annotate')
+    expect(annotation).toContain('data-full-width="2143" data-full-height="1439"')
+    expect(document).toContain('Number(sourceImage.dataset.fullWidth)||1280')
+    expect(document).toContain('Number(sourceImage.dataset.fullHeight)||960')
+  }
+  expect(documents.zh).toContain('并非 2026-11-30 新截取')
+  expect(documents.en).toContain('They were not newly captured on November 30, 2026')
+})
+
+test('shows actual provenance evidence without implying successful reproduction', async () => {
+  const overview = await readFile(overviewPath, 'utf8')
+  const embedded = overview.match(/const documents=(\{zh:[\s\S]*?\});\nconst frames=/)
+  if (!embedded) throw new Error('Missing bilingual overview documents')
+  const documents = runInNewContext(`(${embedded[1]})`) as { zh: string; en: string }
+
+  for (const document of Object.values(documents)) {
+    const panel = document.match(
+      /<div class="gallery-panel" data-panel="evidence-provenance"[\s\S]*?(?=<div class="gallery-panel)/
+    )?.[0]
+    expect(panel).toContain('/open-science/assets/53d79e72b9141dcd.png')
+    expect(panel).toContain('INPUT · VERSION · CAPTURED CODE')
+    expect(document).toContain('Execution evidence is incomplete for v1')
+  }
+})
