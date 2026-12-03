@@ -103,6 +103,15 @@ describe('mock development end to end', () => {
       await browserExpect(
         region.getByRole('heading', { name: '3D Labs', exact: true })
       ).toHaveCount(0)
+      const caption = region.getByRole('heading').getByRole('link')
+      const first = await caption.getAttribute('href')
+      const visited = new Set<string | null>()
+      for (let step = 0; step < 6; step++) {
+        visited.add(await caption.getAttribute('href'))
+        await caption.press('ArrowRight')
+      }
+      expect(visited.size).toBe(6)
+      await browserExpect(caption).toHaveAttribute('href', first ?? '')
       const side = region.locator('[data-slot="2"]')
       const destination = await side.getAttribute('href')
       if (!destination) throw Error('Missing lab destination')

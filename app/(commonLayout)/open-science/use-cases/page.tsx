@@ -58,11 +58,9 @@ type PageProps = {
 export default async function OpenScienceUseCasesPage({ searchParams }: PageProps) {
   const params = await searchParams
   const useCases = await fetchUseCaseList()
-  const featured = (useCases ?? [])
-    .flatMap((item) =>
-      item.labManifestUrl ? [{ ...item, labManifestUrl: item.labManifestUrl }] : []
-    )
-    .slice(0, 5)
+  const featured = (useCases ?? []).flatMap((item) =>
+    item.labManifestUrl ? [{ ...item, labManifestUrl: item.labManifestUrl }] : []
+  )
   const labs = (
     await Promise.all(
       featured.map(async (item) => {
