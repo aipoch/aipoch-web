@@ -10,6 +10,7 @@ import { USE_CASE_BATCH_SIZE } from './use-case-gallery-data'
 import { UseCaseVideoPlayer } from './use-case-video'
 
 type GalleryEntry = Pick<UseCaseIndexEntry, 'slug' | 'title' | 'preview' | 'video'> & {
+  labPreview?: { url?: string; recording: string }
   href: string
   opensInNewTab: boolean
 }
@@ -43,6 +44,43 @@ const CoverPlaceholder = ({ loading }: { loading: boolean }) => (
   </div>
 )
 
+function LabVideoPreview({ url, recording }: NonNullable<GalleryEntry['labPreview']>) {
+  const [source, setSource] = useState(url ?? recording)
+  const [state, setState] = useState<'loading' | 'playing' | 'failed'>('loading')
+  useEffect(() => {
+    if (state !== 'loading') return
+    const timeout = setTimeout(() => setState('failed'), 15000)
+    return () => clearTimeout(timeout)
+  }, [state])
+
+  return (
+    <>
+      {state !== 'playing' && <VideoPlayIndicator loading={state === 'loading'} ringWidth={3} />}
+      {state !== 'failed' && (
+        <video
+          key={source}
+          src={source}
+          muted
+          autoPlay
+          loop
+          playsInline
+          disablePictureInPicture
+          inert
+          className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${state === 'playing' ? 'opacity-100' : 'opacity-0'}`}
+          onPlaying={() => setState('playing')}
+          onError={() => {
+            if (source === recording) setState('failed')
+            else {
+              setState('loading')
+              setSource(recording)
+            }
+          }}
+        />
+      )}
+    </>
+  )
+}
+
 const GalleryCard = ({
   useCase,
   imageSize,
@@ -53,10 +91,16 @@ const GalleryCard = ({
   onImageLoad: (image: HTMLImageElement) => void
 }) => {
   const [active, setActive] = useState(false)
+  const cardRef = useRef<HTMLAnchorElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'error'>(
     useCase.preview?.image ? 'loading' : 'error'
   )
+
+  useEffect(() => {
+    // The pointer or keyboard focus may already be on the server-rendered card.
+    if (cardRef.current?.matches(':hover, :focus-visible')) setActive(true)
+  }, [])
 
   useEffect(() => {
     // Cached SSR images can finish before hydration attaches the load listener.
@@ -72,6 +116,7 @@ const GalleryCard = ({
 
   return (
     <Link
+      ref={cardRef}
       onMouseEnter={() => setActive(true)}
       onMouseLeave={() => setActive(false)}
       onFocus={() => setActive(true)}
@@ -106,12 +151,16 @@ const GalleryCard = ({
           />
         ) : null}
         {imageState !== 'loaded' ? <CoverPlaceholder loading={imageState === 'loading'} /> : null}
-        {useCase.video ? (
+        {useCase.labPreview || useCase.video ? (
           <>
             {!active && <VideoPlayIndicator />}
             {active ? (
               <>
-                <UseCaseVideoPlayer key={useCase.video.id} video={useCase.video} preview />
+                {useCase.labPreview ? (
+                  <LabVideoPreview {...useCase.labPreview} />
+                ) : useCase.video ? (
+                  <UseCaseVideoPlayer key={useCase.video.id} video={useCase.video} preview />
+                ) : null}
                 {/* Keep hover and clicks on the card, outside the cross-origin player. */}
                 <span
                   aria-hidden="true"

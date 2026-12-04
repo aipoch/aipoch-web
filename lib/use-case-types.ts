@@ -241,6 +241,7 @@ export interface UseCaseVideo {
 }
 
 export interface GuidedLab {
+  previewUrl?: string
   standalone?: boolean
   screenshotUrl?: string
   entryUrl: string

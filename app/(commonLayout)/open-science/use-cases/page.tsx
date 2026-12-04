@@ -61,10 +61,12 @@ export default async function OpenScienceUseCasesPage({ searchParams }: PageProp
   const featured = (useCases ?? []).flatMap((item) =>
     item.labManifestUrl ? [{ ...item, labManifestUrl: item.labManifestUrl }] : []
   )
+  const previewUrls = new Map<string, string>()
   const labs = (
     await Promise.all(
       featured.map(async (item) => {
         const lab = await fetchGuidedLab(item.labManifestUrl)
+        if (lab.previewUrl) previewUrls.set(item.slug, lab.previewUrl)
         // Older descriptors use the catalog cover for both placements.
         const image = lab.screenshotUrl ?? item.preview?.image
         return image
@@ -174,6 +176,13 @@ export default async function OpenScienceUseCasesPage({ searchParams }: PageProp
                 title,
                 preview,
                 opensInNewTab: Boolean(labManifestUrl),
+                labPreview:
+                  catalogKey === '3-d-lab' && labManifestUrl
+                    ? {
+                        url: previewUrls.get(slug),
+                        recording: new URL('introduction.mp4', labManifestUrl).href
+                      }
+                    : undefined,
                 href:
                   catalogKey === '3-d-lab' && labManifestUrl
                     ? guidedLabEntryUrl(labManifestUrl)
