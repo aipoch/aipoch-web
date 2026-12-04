@@ -19,7 +19,15 @@ import { fetchOpenScienceWikiSitemap } from '@/service/wiki-sitemap'
 
 const AGENT_SKILLS_LAST_MODIFIED = '2026-09-11'
 const OPEN_SCIENCE_DOWNLOAD_LAST_MODIFIED = '2026-11-25'
-const OPEN_SCIENCE_USE_CASES_LAST_MODIFIED = '2026-12-03'
+const OPEN_SCIENCE_USE_CASES_LAST_MODIFIED = '2026-12-04'
+const UPDATED_LAB_ENTRIES = new Set([
+  'invariant-subspace-laboratory',
+  'black-hole-observatory',
+  'mendel-laboratory',
+  'pelican-bicycle-studio',
+  'ptp1b-molecular-laboratory',
+  'riemann-classroom'
+])
 const GUIDED_LAB_LAST_MODIFIED = '2026-11-25'
 const INVARIANT_SUBSPACE_PUBLICATION_DATE = '2026-12-03'
 // Replay adds safe compaction rows, idle downloads, complete blocks and independent reviews.
@@ -199,6 +207,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           useCase.slug === 'invariant-subspace-laboratory'
             ? INVARIANT_SUBSPACE_PUBLICATION_DATE
             : undefined,
+          UPDATED_LAB_ENTRIES.has(useCase.slug) ? '2026-12-04' : undefined,
           useCase.labManifestUrl
             ? GUIDED_LAB_LAST_MODIFIED
             : getUseCaseOverviewLastModified(useCase.slug)

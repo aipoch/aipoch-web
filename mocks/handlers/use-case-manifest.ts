@@ -4,6 +4,7 @@ import {
   guidedLabFixtures,
   labDescriptor,
   labDocument,
+  labPreviewAsset,
   labScreenshot
 } from '../fixtures/guided-labs'
 import { standaloneLabAsset } from '../fixtures/standalone-lab-assets'
@@ -153,7 +154,22 @@ export const useCaseManifestHandlers = (origin: string) => {
           }
           if (path === `${prefix}${labDescriptor.screenshot.file_name}`)
             return new HttpResponse(labScreenshot, { headers: { 'Content-Type': 'image/svg+xml' } })
-          if (path === `${prefix}lab.json`) return HttpResponse.json(labDescriptor)
+          // The sample with a published video also has a compact introduction preview.
+          const hasPreview = Boolean(item.video)
+          if (path === `${prefix}lab.json`)
+            return HttpResponse.json({
+              ...labDescriptor,
+              assets: hasPreview ? [labPreviewAsset] : []
+            })
+          if (
+            path === `${prefix}introduction.mp4` ||
+            (hasPreview && path === `${prefix}introduction-preview.mp4`)
+          ) {
+            const media = Bun.file(new URL('../fixtures/lab-introduction.mp4', import.meta.url))
+            return new HttpResponse(await media.arrayBuffer(), {
+              headers: { 'Content-Type': 'video/mp4' }
+            })
+          }
           if (path === `${prefix}${labDescriptor.entry.file_name}`)
             return HttpResponse.html(labDocument)
         }

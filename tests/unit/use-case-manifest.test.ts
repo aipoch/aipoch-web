@@ -576,6 +576,15 @@ test('discovers versioned experiences across catalogs and resolves their publish
     prompt: { ...res, file_name: 'brief.txt' }
   }
   if (!entry.labManifestUrl) throw new Error('Missing lab descriptor URL')
+  expect(
+    parseGuidedLab(
+      {
+        ...descriptor,
+        assets: [{ ...res, file_name: 'introduction-preview.mp4' }]
+      },
+      entry.labManifestUrl
+    ).previewUrl
+  ).toBe(`${prefix}/introduction-preview.mp4`)
   expect(parseGuidedLab(descriptor, entry.labManifestUrl)).toEqual({
     entryUrl: `${prefix}/Start%20here.html`
   })

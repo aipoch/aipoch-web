@@ -242,6 +242,20 @@ describe('mock development end to end', () => {
       await page.goto(`${gallery}?category=3-d-lab`)
       const gridCard = page.getByTestId('use-case-grid').locator(`a[href="${url}"]`)
       await browserExpect(gridCard).toHaveAttribute('target', '_blank')
+      const cards = page.getByTestId('use-case-grid').getByRole('link')
+      for (const [index, filename] of ['introduction-preview.mp4', 'introduction.mp4'].entries()) {
+        const card = cards.nth(index)
+        await card.hover()
+        const preview = card.locator('video')
+        await browserExpect(preview).toHaveAttribute('src', new RegExp(`/${filename}$`))
+        await browserExpect
+          .poll(() =>
+            preview.evaluate((v) => v instanceof HTMLVideoElement && v.muted && v.currentTime > 0)
+          )
+          .toBe(true)
+        await page.mouse.move(0, 0)
+        await browserExpect(preview).toHaveCount(0)
+      }
       const opened = page.waitForEvent('popup')
       await gridCard.click()
       const standalone = await opened

@@ -14,6 +14,12 @@ addEventListener('message', event => {
 export const labScreenshot =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 810"><rect width="1440" height="810" fill="#424240"/></svg>'
 
+export const labPreviewAsset = {
+  file_name: 'introduction-preview.mp4',
+  bytes: 4514,
+  sha256: 'a89b76284bdb356f23fc6de37c7ea073c4165e1cb9405ed4199f1877d5dff000'
+}
+
 export const labDescriptor = {
   entry: {
     file_name: 'index.html',
