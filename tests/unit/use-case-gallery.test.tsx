@@ -171,6 +171,8 @@ test('only published 3D Lab cards link directly to the scene, including beyond t
   ]
   for (const category of [undefined, '3-d-lab']) {
     const [, grid] = (await render('2', category)).split('aria-label="Use case gallery"')
+    expect(grid.match(/data-testid="video-play-indicator"/g)).toHaveLength(6)
+    expect(grid).not.toContain('<video')
     for (const lab of labs) expect(grid).toContain(`href="${base}/${lab.slug}/index.html"`)
     expect(grid).toContain('href="/open-science/use-cases/research-7"')
     if (!category) {

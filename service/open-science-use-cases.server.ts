@@ -66,6 +66,7 @@ export const fetchGuidedLab = cache(async (descriptorUrl: string): Promise<Guide
     /^(?:SAMEORIGIN|DENY)$/i.test(entryHeaders?.get('x-frame-options')?.trim() ?? '')
   return {
     entryUrl,
+    previewUrl: descriptor.status === 'fulfilled' ? descriptor.value?.previewUrl : undefined,
     screenshotUrl: descriptor.status === 'fulfilled' ? descriptor.value?.screenshotUrl : undefined,
     standalone
   }

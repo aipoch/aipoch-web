@@ -162,6 +162,10 @@ export const parseGuidedLab = (value: unknown, manifestUrl: string) => {
       .href
   return {
     entryUrl: urlFor('entry'),
+    ...(Array.isArray(item.assets) &&
+      item.assets.some((asset) => asset?.file_name === 'introduction-preview.mp4') && {
+        previewUrl: new URL('introduction-preview.mp4', manifestUrl).href
+      }),
     ...(item.screenshot !== undefined && { screenshotUrl: urlFor('screenshot') })
   }
 }
