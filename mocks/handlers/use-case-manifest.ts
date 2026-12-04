@@ -7,7 +7,7 @@ import {
   labPreviewAsset,
   labScreenshot
 } from '../fixtures/guided-labs'
-import { scienceAttachmentSample } from '../fixtures/science-attachments'
+import { referenceOnlySample, scienceAttachmentSample } from '../fixtures/science-attachments'
 import { buildCoveragePackage } from '../fixtures/science-coverage-package'
 import { standaloneLabAsset } from '../fixtures/standalone-lab-assets'
 
@@ -25,6 +25,8 @@ export const useCaseManifestHandlers = (origin: string) => {
     case: { ...useCaseManifest[0].case, file_name: 'attachment-demo.science', release_url: '' }
   }
   let mode = 'normal'
+  const attachmentSample = (mode: string) =>
+    mode === 'attachment-references-archive' ? referenceOnlySample() : scienceAttachmentSample(1)
   let changedAttachment = false
   const entries = () =>
     mode === 'labs' || mode === 'standalone-labs'
@@ -61,7 +63,7 @@ export const useCaseManifestHandlers = (origin: string) => {
         return new HttpResponse(null, { status: 304, headers })
       }
       const attachmentPackage = responseMode.startsWith('attachment-')
-        ? await scienceAttachmentSample(1)
+        ? await attachmentSample(responseMode)
         : undefined
       return HttpResponse.json(
         responseMode === 'empty'
@@ -119,7 +121,9 @@ export const useCaseManifestHandlers = (origin: string) => {
             'standalone-labs',
             'attachment-cdn',
             'attachment-archive',
+            'attachment-references-archive',
             'attachment-transition',
+            'attachment-replaced',
             'attachment-removed'
           ].includes(update.mode)) ||
         (update.titleSuffix !== undefined && typeof update.titleSuffix !== 'string') ||
@@ -170,13 +174,13 @@ export const useCaseManifestHandlers = (origin: string) => {
       )
       if (mode.startsWith('attachment-') && path.startsWith('attachment-demo/')) {
         const key = path.slice('attachment-demo/'.length)
-        const sample = await scienceAttachmentSample(1)
+        const sample = await attachmentSample(mode)
         const fileResponse = (bytes: Buffer, headers: Record<string, string> = {}) =>
           new HttpResponse(bytes as BodyInit, { headers })
         if (key === 'attachment-demo.science') return fileResponse(sample.bytes)
         if (key.startsWith('extracted/')) {
           const name = key.slice('extracted/'.length)
-          if (name === 'session.json' && mode === 'attachment-archive')
+          if (name === 'session.json' && mode.endsWith('-archive'))
             return new HttpResponse(null, { status: 404 })
           if (name === 'manifest.json' && mode === 'attachment-removed')
             return HttpResponse.json({ format: 'open-science-session', schemaVersion: 1 })
@@ -185,9 +189,25 @@ export const useCaseManifestHandlers = (origin: string) => {
         }
         if (key.startsWith('attachment/')) {
           const name = key.slice('attachment/'.length)
-          if (mode === 'attachment-transition' && name.endsWith('.csv')) changedAttachment = true
+          if (
+            ['attachment-transition', 'attachment-replaced'].includes(mode) &&
+            name.endsWith('.csv')
+          )
+            changedAttachment = true
           const version = changedAttachment ? await scienceAttachmentSample(2) : sample
           const file = version.files.get(key)
+          if (
+            mode === 'attachment-replaced' &&
+            changedAttachment &&
+            name === 'attachment.json' &&
+            file
+          ) {
+            const index = JSON.parse(file.toString('utf8'))
+            for (const entry of index.files) {
+              if (entry.name.endsWith('.csv')) entry.id = 'att_replacement'
+            }
+            return HttpResponse.json(index)
+          }
           if (file)
             return fileResponse(
               file,

@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { expect as browserExpect, chromium, devices } from '@playwright/test'
 import { getUseCaseOverviewLastModified } from '../../lib/use-case-overview-page-metadata'
+import { referenceOnlySample } from '../../mocks/fixtures/science-attachments'
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
 import { verifyImportPreparation } from './use-case-import-browser'
 import {
@@ -865,6 +866,32 @@ describe('mock development end to end', () => {
           page.getByRole('link', { name: 'Download research package' })
         ).toHaveAttribute('href', /attachment-demo\.science$/)
       }
+      expect((await update('attachment-replaced')).ok).toBe(true)
+      requests.length = 0
+      await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'Attachments', exact: true }).click()
+      await page.getByRole('button', { name: `Preview ${filename}`, exact: true }).click()
+      await browserExpect(
+        page.getByRole('alert').filter({ hasText: 'Could not verify' })
+      ).toBeVisible()
+      expect(requests).toEqual([`${prefix}attachment.json`, csv, `${prefix}attachment.json`])
+
+      expect((await update('attachment-references-archive')).ok).toBe(true)
+      const { sha256 } = await referenceOnlySample()
+      await browserExpect
+        .poll(async () => (await (await fetch(replayUrl)).text()).includes(sha256))
+        .toBe(true)
+      requests.length = 0
+      await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+      const referencePanel = page.getByRole('region', { name: 'Research package attachments' })
+      await referencePanel.getByRole('button', { name: 'Attachments' }).click()
+      await browserExpect(referencePanel.getByRole('listitem')).toHaveText(
+        /Catalog reference.*Reference only/
+      )
+      await browserExpect(referencePanel.getByRole('link')).toHaveCount(0)
+      await browserExpect(referencePanel.getByRole('button')).toHaveCount(1)
+      expect(requests).toEqual([])
+
       expect((await update('attachment-removed')).ok).toBe(true)
       const rootManifest = page.waitForResponse((response) =>
         response.url().endsWith('/attachment-demo/extracted/manifest.json')

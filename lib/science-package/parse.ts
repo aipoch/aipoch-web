@@ -144,9 +144,16 @@ const validateManifest = (manifest: Manifest) => {
     throw new Error('Invalid package features.')
   for (const feature of manifest.requiredFeatures ?? []) {
     if (
-      !['literature', 'ro-crate', 'content-dedupe', ATTACHMENT_FEATURE, RESOURCE_FEATURE].includes(
-        feature
-      )
+      ![
+        'literature',
+        'ro-crate',
+        'content-dedupe',
+        'research-film',
+        'log-evidence',
+        'compute-log-evidence',
+        ATTACHMENT_FEATURE,
+        RESOURCE_FEATURE
+      ].includes(feature)
     )
       throw new Error(`Unsupported required feature: ${feature}`)
   }

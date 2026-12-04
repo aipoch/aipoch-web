@@ -185,7 +185,9 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
           )
           if (controller.signal.aborted) return
           setIndex(updated)
-          const replacement = updated.files.find(({ name }) => name === file.name)
+          if (updated.projectId !== index?.projectId || updated.sessionId !== index.sessionId)
+            throw error
+          const replacement = updated.files.find(({ id }) => id === file.id)
           if (!replacement || !canPreview(replacement)) throw error
           current = replacement
           text = await previewAttachmentText(source.base, current, controller.signal, true)

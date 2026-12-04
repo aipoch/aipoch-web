@@ -40,7 +40,8 @@ export async function discoverAttachments(
     refresh ? 'reload' : 'no-cache'
   )
   // Older cases may not have retained the extracted manifest.
-  if ([403, 404].includes(response.status)) return null
+  // After discovery, only a successfully read manifest can withdraw the feature.
+  if (!refresh && [403, 404].includes(response.status)) return null
   const manifest = (await readJson(response, 8 * 1024 ** 2)) as {
     format?: string
     schemaVersion?: number
