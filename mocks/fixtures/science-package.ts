@@ -84,6 +84,7 @@ export function buildSciencePackage(
   const extractedFiles: Record<string, Uint8Array> = {
     'session.json': files['session.json'],
     'records.json': files['records.json'],
+    'manifest.json': files['manifest.json'],
     ...Object.fromEntries(
       Object.values(objects).map(({ storageKey, bytes }) => [storageKey, bytes])
     )

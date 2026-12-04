@@ -7,8 +7,9 @@ import {
   labPreviewAsset,
   labScreenshot
 } from '../fixtures/guided-labs'
-import { standaloneLabAsset } from '../fixtures/standalone-lab-assets'
+import { referenceOnlySample, scienceAttachmentSample } from '../fixtures/science-attachments'
 import { buildCoveragePackage } from '../fixtures/science-coverage-package'
+import { standaloneLabAsset } from '../fixtures/standalone-lab-assets'
 
 const packages = new Map(
   useCaseManifest.map((item) => [item.name, buildCoveragePackage(item.title)])
@@ -17,9 +18,22 @@ const packages = new Map(
 /** The HTTP adapter owns mock revisions, so SSR and browsers see one object version. */
 export const useCaseManifestHandlers = (origin: string) => {
   let revision = 1
+  const attachmentCase = {
+    ...useCaseManifest[0],
+    name: 'attachment-demo',
+    title: 'Science attachment demo',
+    case: { ...useCaseManifest[0].case, file_name: 'attachment-demo.science', release_url: '' }
+  }
   let mode = 'normal'
+  const attachmentSample = (mode: string) =>
+    mode === 'attachment-references-archive' ? referenceOnlySample() : scienceAttachmentSample(1)
+  let changedAttachment = false
   const entries = () =>
-    mode === 'labs' || mode === 'standalone-labs' ? guidedLabFixtures : useCaseManifest
+    mode === 'labs' || mode === 'standalone-labs'
+      ? guidedLabFixtures
+      : mode.startsWith('attachment-')
+        ? [attachmentCase]
+        : useCaseManifest
   let titleSuffix = ''
   let delayMs = 0
   let requests = 0
@@ -48,6 +62,9 @@ export const useCaseManifestHandlers = (origin: string) => {
         notModified += 1
         return new HttpResponse(null, { status: 304, headers })
       }
+      const attachmentPackage = responseMode.startsWith('attachment-')
+        ? await attachmentSample(responseMode)
+        : undefined
       return HttpResponse.json(
         responseMode === 'empty'
           ? []
@@ -59,8 +76,8 @@ export const useCaseManifestHandlers = (origin: string) => {
                 release_url: item.case.release_url
                   ? `${origin}/use-case-manifest/releases/${item.name}.science`
                   : '',
-                bytes: packages.get(item.name)?.sizeBytes,
-                sha256: packages.get(item.name)?.sha256
+                bytes: (attachmentPackage ?? packages.get(item.name))?.sizeBytes,
+                sha256: (attachmentPackage ?? packages.get(item.name))?.sha256
               }
             })),
         { headers }
@@ -95,9 +112,20 @@ export const useCaseManifestHandlers = (origin: string) => {
             update.discoveryMode
           )) ||
         (update.mode !== undefined &&
-          !['normal', 'empty', 'error', 'invalid', 'labs', 'standalone-labs'].includes(
-            update.mode
-          )) ||
+          ![
+            'normal',
+            'empty',
+            'error',
+            'invalid',
+            'labs',
+            'standalone-labs',
+            'attachment-cdn',
+            'attachment-archive',
+            'attachment-references-archive',
+            'attachment-transition',
+            'attachment-replaced',
+            'attachment-removed'
+          ].includes(update.mode)) ||
         (update.titleSuffix !== undefined && typeof update.titleSuffix !== 'string') ||
         (update.packageMode !== undefined &&
           !['normal', 'error', 'empty', 'oversized'].includes(update.packageMode)) ||
@@ -121,6 +149,7 @@ export const useCaseManifestHandlers = (origin: string) => {
         return new HttpResponse(null, { status: 400 })
       discoveryMode = update.discoveryMode ?? 'available'
       mode = update.mode ?? 'normal'
+      changedAttachment = false
       titleSuffix = update.titleSuffix ?? ''
       delayMs = update.delayMs ?? 0
       packageMode = update.packageMode ?? 'normal'
@@ -143,6 +172,53 @@ export const useCaseManifestHandlers = (origin: string) => {
       const path = decodeURIComponent(
         new URL(request.url).pathname.slice('/use-case-manifest/'.length)
       )
+      if (mode.startsWith('attachment-') && path.startsWith('attachment-demo/')) {
+        const key = path.slice('attachment-demo/'.length)
+        const sample = await attachmentSample(mode)
+        const fileResponse = (bytes: Buffer, headers: Record<string, string> = {}) =>
+          new HttpResponse(bytes as BodyInit, { headers })
+        if (key === 'attachment-demo.science') return fileResponse(sample.bytes)
+        if (key.startsWith('extracted/')) {
+          const name = key.slice('extracted/'.length)
+          if (name === 'session.json' && mode.endsWith('-archive'))
+            return new HttpResponse(null, { status: 404 })
+          if (name === 'manifest.json' && mode === 'attachment-removed')
+            return HttpResponse.json({ format: 'open-science-session', schemaVersion: 1 })
+          const file = sample.files.get(name)
+          if (file) return fileResponse(file, { 'Content-Type': 'application/json' })
+        }
+        if (key.startsWith('attachment/')) {
+          const name = key.slice('attachment/'.length)
+          if (
+            ['attachment-transition', 'attachment-replaced'].includes(mode) &&
+            name.endsWith('.csv')
+          )
+            changedAttachment = true
+          const version = changedAttachment ? await scienceAttachmentSample(2) : sample
+          const file = version.files.get(key)
+          if (
+            mode === 'attachment-replaced' &&
+            changedAttachment &&
+            name === 'attachment.json' &&
+            file
+          ) {
+            const index = JSON.parse(file.toString('utf8'))
+            for (const entry of index.files) {
+              if (entry.name.endsWith('.csv')) entry.id = 'att_replacement'
+            }
+            return HttpResponse.json(index)
+          }
+          if (file)
+            return fileResponse(
+              file,
+              name === 'attachment.json'
+                ? { 'Content-Type': 'application/json' }
+                : {
+                    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`
+                  }
+            )
+        }
+      }
       for (const item of entries()) {
         if (item.experience) {
           const prefix = `${item.name}/experience/${item.experience.revision}/`

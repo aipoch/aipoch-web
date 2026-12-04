@@ -1,7 +1,11 @@
 const IDLE_TIMEOUT_MS = 30_000
 
 /** Limit time without body bytes, including the initial fetch, rather than total download time. */
-export const fetchReplayResponse = async (url: string | URL, signal?: AbortSignal) => {
+export const fetchReplayResponse = async (
+  url: string | URL,
+  signal?: AbortSignal,
+  cache?: RequestCache
+) => {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
@@ -33,6 +37,7 @@ export const fetchReplayResponse = async (url: string | URL, signal?: AbortSigna
     const response = await fetch(url, {
       mode: 'cors',
       credentials: 'omit',
+      ...(cache ? { cache } : {}),
       signal: controller.signal
     })
     controller.signal.throwIfAborted()

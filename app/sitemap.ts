@@ -30,8 +30,8 @@ const UPDATED_LAB_ENTRIES = new Set([
 ])
 const GUIDED_LAB_LAST_MODIFIED = '2026-11-25'
 const INVARIANT_SUBSPACE_PUBLICATION_DATE = '2026-12-03'
-// Replay adds safe compaction rows, idle downloads, complete blocks and independent reviews.
-const OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED = '2026-11-02'
+// The shared replay includes on-demand Science package attachments.
+const OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED = '2026-12-04'
 const AGENT_SKILLS_LIST_LAST_MODIFIED = '2026-09-23'
 
 // Disable cache, regenerate on every request
@@ -221,9 +221,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           useCase.slug === 'invariant-subspace-laboratory'
             ? INVARIANT_SUBSPACE_PUBLICATION_DATE
             : undefined,
-          useCase.labManifestUrl
-            ? GUIDED_LAB_LAST_MODIFIED
-            : OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED
+          useCase.labManifestUrl ? GUIDED_LAB_LAST_MODIFIED : undefined,
+          OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED
         ),
         changeFrequency: 'monthly',
         priority: 0.6

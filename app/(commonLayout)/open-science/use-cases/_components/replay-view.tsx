@@ -8,6 +8,7 @@ import { loadReplay, type ReplayState } from '@/lib/science-package/load'
 import type { ReviewState } from '@/lib/science-package/protocol'
 import type { UseCasePackage } from '@/lib/use-case-types'
 import { ImportComposer } from './import-composer'
+import { ReplayAttachments } from './replay-attachments'
 import {
   ScienceImportButton,
   ScienceImportProvider,
@@ -167,6 +168,9 @@ export const ReplayView = ({
     : (error ?? 'Research package not found.')
   return (
     <ReplayFrame slug={slug} isLab={isLab} packageInfo={packageInfo ?? undefined}>
+      {'data' in state && state.data?.attachments && !refreshing ? (
+        <ReplayAttachments key={slug} source={state.data.attachments} />
+      ) : null}
       {'data' in state && state.data && !refreshing ? (
         <SessionTranscript
           session={state.data}
