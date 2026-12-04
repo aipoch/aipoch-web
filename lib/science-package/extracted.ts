@@ -96,6 +96,7 @@ export const prepareReplayPackage = async (
         }
         progress({ stage: 'parsing' })
         const result = parseExtractedSession(session, slug, base.href, runDocument)
+        result.session.attachments = { extractedBaseUrl: base.href }
         const { sanitize } = buildSanitizer(session, runDocument)
         // Reviews cannot alter the finalized body. Each attempt waits for the entire records
         // document, including findings/dispositions/version associations arriving after reviews.

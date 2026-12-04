@@ -144,6 +144,12 @@ bunx msw init public --no-save
 The catalog at `/open-science/usecases/manifest.json` defines each case. Replay
 loads from `<manifest directory>/<case name>/extracted/`.
 
+Published package manifests can declare a separate attachment index at
+`<manifest directory>/<case name>/attachment/attachment.json`. Replay opens it
+on demand, verifies text previews, and reads the same index from a verified
+original package when extracted replay assets are unavailable. The
+open-science-usecases publication flow owns these CDN objects.
+
 - **Gallery order:** The published manifest lists the newest cases first. The gallery preserves
   that order when filtering by category and revealing batches of six.
 - **Publish:** Preserve `session.json` and restore archive objects to their inventory

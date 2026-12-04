@@ -112,14 +112,14 @@ describe('sitemap', () => {
     for (const [path, date] of [
       ['/open-science/use-cases/how-far-has-ai-drug-discovery-really-gotten', '2026-12-03'],
       ['/open-science/use-cases/99-pure-does-molecular-handedness-matter', '2026-12-03'],
-      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-11-02'],
+      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-12-04'],
       ['/open-science/use-cases', '2026-12-03'],
       ['/open-science/use-cases/invariant-subspace-laboratory', '2026-12-03'],
-      ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-03'],
+      ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-04'],
       ['/open-science/use-cases/a-million-examples-is-that-a-proof', '2026-12-03'],
-      ['/open-science/use-cases/a-million-examples-is-that-a-proof/replay', '2026-11-02'],
+      ['/open-science/use-cases/a-million-examples-is-that-a-proof/replay', '2026-12-04'],
       ['/open-science/use-cases/interactive-lab', '2026-11-25'],
-      ['/open-science/use-cases/interactive-lab/replay', '2026-11-25'],
+      ['/open-science/use-cases/interactive-lab/replay', '2026-12-04'],
       ['/open-science/use-cases/diet-diversity-does-the-gut-microbiome-differ', '2026-12-03'],
       ['/open-science/use-cases/nvda-all-at-once-or-four-weeks', '2026-12-03'],
       [
@@ -132,7 +132,7 @@ describe('sitemap', () => {
         new Date(date)
       )
     }
-    // Compaction presentation updates replay pages independently of the gallery and overview.
+    // The attachment panel also ships on media-rich case replays.
     for (const path of [
       '/open-science/use-cases/diet-diversity-does-the-gut-microbiome-differ/replay',
       '/open-science/use-cases/nvda-all-at-once-or-four-weeks/replay',
@@ -140,7 +140,7 @@ describe('sitemap', () => {
       '/open-science/use-cases/can-a-simple-algorithm-beat-ai-at-wordle/replay'
     ]) {
       expect(routes.find((route) => route.url === `${siteDomain}${path}`)?.lastModified).toEqual(
-        new Date('2026-11-02')
+        new Date('2026-12-04')
       )
     }
   })

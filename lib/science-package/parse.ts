@@ -11,6 +11,12 @@ import type {
   UseCaseSession
 } from '../use-case-types'
 import { type ArchiveEntry, readArchive, readJson } from './archive'
+import {
+  ATTACHMENT_FEATURE,
+  ATTACHMENT_INDEX,
+  parseAttachmentIndex,
+  RESOURCE_FEATURE
+} from './attachment-index'
 import { normalizeReviews, type ReviewRecords, reviewRecordsFrom } from './review-records'
 import { isReviewerCorrectionAttribution } from './reviewer'
 
@@ -134,8 +140,14 @@ const validateManifest = (manifest: Manifest) => {
     typeof manifest.source.title !== 'string'
   )
     throw new Error('Invalid package manifest.')
+  if (manifest.requiredFeatures !== undefined && !Array.isArray(manifest.requiredFeatures))
+    throw new Error('Invalid package features.')
   for (const feature of manifest.requiredFeatures ?? []) {
-    if (!['literature', 'ro-crate', 'content-dedupe'].includes(feature))
+    if (
+      !['literature', 'ro-crate', 'content-dedupe', ATTACHMENT_FEATURE, RESOURCE_FEATURE].includes(
+        feature
+      )
+    )
       throw new Error(`Unsupported required feature: ${feature}`)
   }
   const paths = new Map<string, ManifestInventoryEntry>()
@@ -151,7 +163,8 @@ const validateManifest = (manifest: Manifest) => {
       entry.sizeBytes < 0 ||
       typeof entry.checksum !== 'string' ||
       !/^[a-f0-9]{64}$/.test(entry.checksum) ||
-      (entry.storageKey !== undefined && typeof entry.storageKey !== 'string')
+      (entry.storageKey !== undefined &&
+        (typeof entry.storageKey !== 'string' || /^attachment(?:\/|$)/i.test(entry.storageKey)))
     )
       throw new Error('Invalid package inventory entry.')
     const existing = paths.get(entry.path)
@@ -210,6 +223,29 @@ export const readVerifiedPackage = async (archive: Blob) => {
     if (!file || file.blob.size !== entry.sizeBytes || file.checksum !== entry.checksum)
       throw new Error(`Package inventory verification failed: ${entry.path}`)
   }
+  const features = manifest.requiredFeatures ?? []
+  let attachments:
+    | Extract<NonNullable<UseCaseSession['attachments']>, { index: unknown }>
+    | undefined
+  if (features.includes(ATTACHMENT_FEATURE)) {
+    const index = parseAttachmentIndex(
+      await readJson(objects.get(ATTACHMENT_INDEX), ATTACHMENT_INDEX),
+      features
+    )
+    inventoried.add(ATTACHMENT_INDEX)
+    const files: Record<string, Blob> = {}
+    for (const file of index.files) {
+      const path = `attachment/${file.name}`
+      const entry = objects.get(path)
+      if (!entry || entry.blob.size !== file.size || entry.checksum !== file.sha256)
+        throw new Error(`Attachment verification failed: ${path}`)
+      inventoried.add(path)
+      files[file.id] = entry.blob
+    }
+    attachments = { index, files }
+  } else if (features.includes(RESOURCE_FEATURE)) {
+    throw new Error('Invalid package attachment resource declaration.')
+  }
   for (const path of objects.keys()) {
     if (path !== 'manifest.json' && !inventoried.has(path))
       throw new Error(`Unverified archive entry: ${path}`)
@@ -220,16 +256,21 @@ export const readVerifiedPackage = async (archive: Blob) => {
   const records = objects.has('records.json')
     ? reviewRecordsFrom(await readJson<unknown>(objects.get('records.json'), 'records.json'))
     : undefined
-  return { objects, manifest, session, records }
+  return { objects, manifest, session, records, attachments }
 }
 
 export async function parsePackage(archive: Blob, slug: string) {
-  const { objects, manifest, session, records } = await readVerifiedPackage(archive)
+  const { objects, manifest, session, records, attachments } = await readVerifiedPackage(archive)
   const runEntry = manifest.inventory.find((entry) => entry.storageKey?.endsWith('/run.json'))
   const runDocument = runEntry
     ? await readJson<JsonObject>(objects.get(runEntry.path), runEntry.path)
     : undefined
-  return normalizeSession(session, slug, { archive: { manifest, objects, records }, runDocument })
+  const result = normalizeSession(session, slug, {
+    archive: { manifest, objects, records },
+    runDocument
+  })
+  if (attachments) result.session.attachments = attachments
+  return result
 }
 
 /** Normalize session JSON directly; the extracted endpoint has no archive manifest. */

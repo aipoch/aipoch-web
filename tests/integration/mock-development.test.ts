@@ -668,7 +668,7 @@ describe('mock development end to end', () => {
           `/open-science/use-cases/${item.name}</loc><lastmod>${getUseCaseOverviewLastModified(item.name)}T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-11-02T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-04T00:00:00.000Z</lastmod>`
         )
         const detailHtml = await (await fetch(`${web}/open-science/use-cases/${item.name}`)).text()
         expect(detailHtml).toContain(`href="/open-science/use-cases/${item.name}/replay"`)
@@ -738,7 +738,12 @@ describe('mock development end to end', () => {
       )
       // React may coalesce short metadata/parsing stages once the body is ready.
       expect(states).not.toContain('Downloading research package…')
-      expect(requests.some((url) => /\/extracted\/manifest\.json$/.test(url))).toBe(false)
+      await browserExpect
+        .poll(() =>
+          requests.includes(`${api}/use-case-manifest/${item.name}/extracted/manifest.json`)
+        )
+        .toBe(true)
+      expect(requests.some((url) => url.includes(`/${item.name}/attachment/`))).toBe(false)
       expect(requests).toContain(`${api}/use-case-manifest/${item.name}/extracted/records.json`)
       // Retry after the extracted session fails schema validation.
       const sessionUrl = `${api}/use-case-manifest/${item.name}/extracted/session.json`
@@ -773,6 +778,96 @@ describe('mock development end to end', () => {
       expect(await page.getByRole('button', { name: 'Retry', exact: true }).count()).toBe(1)
     } finally {
       await browser.close()
+    }
+  }, 120000)
+
+  test('Science attachment replay uses on-demand CDN objects and verified archive fallback', async () => {
+    const controls = `${api}/__mock/use-case-manifest`
+    const update = (mode: string) =>
+      fetch(controls, { method: 'PUT', body: JSON.stringify({ mode }) })
+    const replayUrl = `${web}/open-science/use-cases/attachment-demo/replay`
+    const galleryUrl = `${web}/open-science/use-cases`
+    const filename = '测量 #1 50%.csv'
+    const prefix = `${api}/use-case-manifest/attachment-demo/attachment/`
+    const csv = `${prefix}%E6%B5%8B%E9%87%8F%20%231%2050%25.csv`
+    const browser = await chromium.launch()
+    try {
+      await renderedHtml(await fetch(galleryUrl))
+      const context = await browser.newContext()
+      const page = await context.newPage()
+      const requests: string[] = []
+      context.on('request', (request) => {
+        if (!request.serviceWorker() && request.url().startsWith(prefix))
+          requests.push(request.url())
+      })
+      for (const mode of ['attachment-cdn', 'attachment-transition', 'attachment-archive']) {
+        expect((await update(mode)).ok).toBe(true)
+        // A warm server serves its previous catalog while revalidating after the response.
+        await browserExpect
+          .poll(async () =>
+            (await (await fetch(replayUrl)).text()).includes('attachment-demo.science')
+          )
+          .toBe(true)
+        requests.length = 0
+        await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+        const open = page.getByRole('button', { name: 'Attachments', exact: true })
+        await open.waitFor({ timeout: 15000 })
+        expect(requests).toEqual([])
+        await open.click()
+        await page.getByRole('heading', { name: '测量数据' }).waitFor()
+        const reference = page.getByRole('listitem').filter({ hasText: 'Catalog reference' })
+        await browserExpect(reference).toContainText('Reference only')
+        expect(await reference.getByRole('link').count()).toBe(0)
+        expect(await reference.getByRole('button').count()).toBe(0)
+        expect(requests).toEqual(mode === 'attachment-archive' ? [] : [`${prefix}attachment.json`])
+
+        await page.getByRole('button', { name: 'Preview attachment.md', exact: true }).click()
+        await page.getByRole('heading', { name: '表格质量验收' }).waitFor()
+        await page.getByRole('button', { name: '测量表', exact: true }).click()
+        const value = mode === 'attachment-transition' ? 'A,18' : 'A,17'
+        await browserExpect(page.locator('pre').filter({ hasText: value })).toBeVisible()
+        if (mode === 'attachment-transition')
+          expect(requests).toEqual([
+            `${prefix}attachment.json`,
+            `${prefix}attachment.md`,
+            csv,
+            `${prefix}attachment.json`,
+            csv
+          ])
+        if (mode === 'attachment-cdn')
+          expect(requests).toEqual([`${prefix}attachment.json`, `${prefix}attachment.md`, csv])
+        if (mode === 'attachment-archive') expect(requests).toEqual([])
+
+        const row = page.getByRole('listitem').filter({ hasText: filename })
+        const download = page.waitForEvent('download')
+        await row.getByText('Download', { exact: true }).click()
+        const saved = await download
+        expect(saved.suggestedFilename()).toBe(filename)
+        const local = await saved.path()
+        if (!local) throw new Error('No local browser download')
+        expect(await Bun.file(local).text()).toContain(value)
+        await saved.delete()
+        await browserExpect(
+          page.getByRole('link', { name: 'Download research package' })
+        ).toHaveAttribute('href', /attachment-demo\.science$/)
+      }
+      expect((await update('attachment-removed')).ok).toBe(true)
+      const rootManifest = page.waitForResponse((response) =>
+        response.url().endsWith('/attachment-demo/extracted/manifest.json')
+      )
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await rootManifest
+      await browserExpect(
+        page.getByRole('button', { name: 'Attachments', exact: true })
+      ).toHaveCount(0)
+    } finally {
+      await browser.close()
+      await update('normal')
+      await browserExpect
+        .poll(async () =>
+          (await renderedHtml(await fetch(galleryUrl))).includes(manifestSample[0].title)
+        )
+        .toBe(true)
     }
   }, 120000)
 
