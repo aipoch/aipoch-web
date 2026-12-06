@@ -43,7 +43,9 @@ export const fetchReplayResponse = async (
     controller.signal.throwIfAborted()
     if (!response.ok || !response.body) {
       cleanup()
-      await response.body?.cancel()
+      // A cloned response can keep cancellation pending after its HTTP status is known.
+      void response.body?.cancel().catch(() => {})
+      controller.abort()
       return new Response(null, {
         status: response.status,
         statusText: response.statusText,

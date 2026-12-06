@@ -1,6 +1,7 @@
 import { afterEach, expect, jest, mock, test } from 'bun:test'
 import { downloadPackage } from '../../lib/science-package/archive'
 import { loadReplayPackage } from '../../lib/science-package/extracted'
+import { fetchReplayResponse } from '../../lib/science-package/idle-response'
 import { Sha256 } from '../../lib/science-package/sha256'
 
 const originalFetch = globalThis.fetch
@@ -174,4 +175,25 @@ test('malformed complete JSON cancels the remaining body and releases the timer'
   expect(s.result()).toBe('error')
   expect(s.canceled).toHaveBeenCalled()
   expect(jest.getTimerCount()).toBe(0)
+})
+
+test('reports missing metadata while the discarded HTTP body is still being cancelled', async () => {
+  jest.useFakeTimers()
+  const release = Promise.withResolvers<void>()
+  const cancel = mock(() => release.promise)
+  globalThis.fetch = mock(async () =>
+    new Response(new ReadableStream({ cancel }), { status: 404 })
+  ) as unknown as typeof fetch
+  let status: number | undefined
+  const pending = fetchReplayResponse(info.extractedBaseUrl).then((response) => {
+    status = response.status
+  })
+  try {
+    await flush()
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(status).toBe(404)
+  } finally {
+    release.resolve()
+    await pending
+  }
 })

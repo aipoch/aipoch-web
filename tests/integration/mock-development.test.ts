@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { expect as browserExpect, chromium, devices } from '@playwright/test'
+import { expect as browserExpect, chromium, devices, type Page } from '@playwright/test'
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
 import {
   verifyCaseDetailAttachmentJourney,
@@ -858,11 +858,11 @@ describe('mock development end to end', () => {
     }
   }, 120000)
 
-  test('Science attachment replay uses on-demand CDN objects and verified archive fallback', async () => {
-    const controls = `${api}/__mock/use-case-manifest`
-    const replayUrl = `${web}/open-science/use-cases/attachment-demo/replay`
-    const galleryUrl = `${web}/open-science/use-cases`
+  describe('Science attachment replay uses on-demand CDN objects and verified archive fallback', () => {
+    const filename = '测量 #1 50%.csv'
     const update = async (mode: string) => {
+      const controls = `${api}/__mock/use-case-manifest`
+      const galleryUrl = `${web}/open-science/use-cases`
       const response = await fetch(controls, {
         method: 'PUT',
         body: JSON.stringify({ mode }),
@@ -885,22 +885,42 @@ describe('mock development end to end', () => {
         )
         .toBe(`"use-case-manifest-${revision}"`)
     }
-    const filename = '测量 #1 50%.csv'
-    const prefix = `${api}/use-case-manifest/attachment-demo/attachment/`
-    const csv = `${prefix}%E6%B5%8B%E9%87%8F%20%231%2050%25.csv`
-    const browser = await chromium.launch()
-    try {
-      const context = await browser.newContext()
-      context.setDefaultTimeout(15000)
-      const page = await context.newPage()
-      const requests: string[] = []
-      context.on('request', (request) => {
-        if (!request.serviceWorker() && request.url().startsWith(prefix))
-          requests.push(request.url())
-      })
-      for (const mode of ['attachment-cdn', 'attachment-transition', 'attachment-archive']) {
+
+    type Scenario = {
+      page: Page
+      replayUrl: string
+      prefix: string
+      csv: string
+      requests: string[]
+    }
+    const scenario = (name: string, mode: string, check: (input: Scenario) => Promise<void>) => {
+      test(name, async () => {
         await update(mode)
-        requests.length = 0
+        const browser = await chromium.launch()
+        try {
+          const page = await browser.newPage()
+          page.setDefaultTimeout(15000)
+          const prefix = `${api}/use-case-manifest/attachment-demo/attachment/`
+          const requests: string[] = []
+          page.context().on('request', (request) => {
+            if (!request.serviceWorker() && request.url().startsWith(prefix))
+              requests.push(request.url())
+          })
+          await check({
+            page,
+            prefix,
+            requests,
+            replayUrl: `${web}/open-science/use-cases/attachment-demo/replay`,
+            csv: `${prefix}${encodeURIComponent(filename)}`
+          })
+        } finally {
+          await browser.close()
+          await update('normal')
+        }
+      }, 60000)
+    }
+    for (const mode of ['attachment-cdn', 'attachment-transition', 'attachment-archive']) {
+      scenario(mode, mode, async ({ page, replayUrl, prefix, csv, requests }) => {
         await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
         const open = page.getByRole('button', { name: 'Attachments', exact: true })
         await open.waitFor()
@@ -948,73 +968,89 @@ describe('mock development end to end', () => {
         await browserExpect(
           page.getByRole('link', { name: 'Download research package' })
         ).toHaveAttribute('href', /attachment-demo\.science$/)
-      }
-      await update('attachment-replaced')
-      requests.length = 0
-      await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
-      await page.getByRole('button', { name: 'Attachments', exact: true }).click()
-      await page.getByRole('button', { name: `Preview ${filename}`, exact: true }).click()
-      await browserExpect(
-        page.getByRole('alert').filter({ hasText: 'Could not verify' })
-      ).toBeVisible()
-      expect(requests).toEqual([`${prefix}attachment.json`, csv, `${prefix}attachment.json`])
-
-      await update('attachment-references-archive')
-      requests.length = 0
-      await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
-      const referencePanel = page.getByRole('region', { name: 'Research package attachments' })
-      await referencePanel.getByRole('button', { name: 'Attachments' }).click()
-      await browserExpect(referencePanel.getByRole('listitem')).toHaveText(
-        /Catalog reference.*Reference only/
-      )
-      await browserExpect(referencePanel.getByRole('link')).toHaveCount(0)
-      await browserExpect(referencePanel.getByRole('button')).toHaveCount(1)
-      expect(requests).toEqual([])
-
-      await update('attachment-removed')
-      await Promise.all([
-        page.waitForResponse((response) =>
-          response.url().endsWith('/attachment-demo/extracted/manifest.json')
-        ),
-        page.reload({ waitUntil: 'domcontentloaded' })
-      ])
-      await browserExpect(
-        page.getByRole('button', { name: 'Attachments', exact: true })
-      ).toHaveCount(0)
-
-      await update('attachment-cdn')
-      const indexUrl = `${prefix}attachment.json`
-      const releaseIndex = Promise.withResolvers<void>()
-      let indexAttempts = 0
-      await context.route(indexUrl, async (route) => {
-        indexAttempts += 1
-        if (indexAttempts > 1) return route.continue()
-        await releaseIndex.promise
-        await route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
       })
-      await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
-      const panel = page.getByRole('region', { name: 'Research package attachments' })
-      const open = panel.getByRole('button', { name: 'Attachments', exact: true })
-      try {
-        await open.click()
-        await browserExpect.poll(() => indexAttempts).toBe(1)
-        await open.click()
-        await browserExpect(open).toHaveAttribute('aria-expanded', 'false')
-        await open.click()
-        await browserExpect(panel.getByRole('status')).toHaveText('Loading attachment list…')
-        expect(indexAttempts).toBe(1)
-      } finally {
-        releaseIndex.resolve()
-      }
-      await browserExpect(panel.getByRole('alert')).toContainText('Could not load attachments')
-      await panel.getByRole('button', { name: 'Retry', exact: true }).click()
-      await browserExpect(panel.getByRole('heading', { name: '测量数据' })).toBeVisible()
-      expect(indexAttempts).toBe(2)
-    } finally {
-      await browser.close()
-      await update('normal')
     }
-  }, 120000)
+
+    scenario(
+      'rejects a replacement with a new file ID',
+      'attachment-replaced',
+      async ({ page, replayUrl, requests, prefix, csv }) => {
+        await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+        await page.getByRole('button', { name: 'Attachments', exact: true }).click()
+        await page.getByRole('button', { name: `Preview ${filename}`, exact: true }).click()
+        await browserExpect(
+          page.getByRole('alert').filter({ hasText: 'Could not verify' })
+        ).toBeVisible()
+        expect(requests).toEqual([`${prefix}attachment.json`, csv, `${prefix}attachment.json`])
+      }
+    )
+
+    scenario(
+      'shows only metadata for reference-only packages',
+      'attachment-references-archive',
+      async ({ page, replayUrl, requests }) => {
+        await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+        const referencePanel = page.getByRole('region', { name: 'Research package attachments' })
+        await referencePanel.getByRole('button', { name: 'Attachments' }).click()
+        await browserExpect(referencePanel.getByRole('listitem')).toHaveText(
+          /Catalog reference.*Reference only/
+        )
+        await browserExpect(referencePanel.getByRole('link')).toHaveCount(0)
+        await browserExpect(referencePanel.getByRole('button')).toHaveCount(1)
+        expect(requests).toEqual([])
+      }
+    )
+
+    scenario(
+      'hides the panel when the feature is removed',
+      'attachment-removed',
+      async ({ page, replayUrl }) => {
+        await Promise.all([
+          page.waitForResponse((response) =>
+            response.url().endsWith('/attachment-demo/extracted/manifest.json')
+          ),
+          page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+        ])
+        await browserExpect(
+          page.getByRole('button', { name: 'Attachments', exact: true })
+        ).toHaveCount(0)
+      }
+    )
+
+    scenario(
+      'reopens a pending list and retries a failed index',
+      'attachment-cdn',
+      async ({ page, replayUrl, prefix }) => {
+        const indexUrl = `${prefix}attachment.json`
+        const releaseIndex = Promise.withResolvers<void>()
+        let indexAttempts = 0
+        await page.context().route(indexUrl, async (route) => {
+          indexAttempts += 1
+          if (indexAttempts > 1) return route.continue()
+          await releaseIndex.promise
+          await route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
+        })
+        await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+        const panel = page.getByRole('region', { name: 'Research package attachments' })
+        const open = panel.getByRole('button', { name: 'Attachments', exact: true })
+        try {
+          await open.click()
+          await browserExpect.poll(() => indexAttempts).toBe(1)
+          await open.click()
+          await browserExpect(open).toHaveAttribute('aria-expanded', 'false')
+          await open.click()
+          await browserExpect(panel.getByRole('status')).toHaveText('Loading attachment list…')
+          expect(indexAttempts).toBe(1)
+        } finally {
+          releaseIndex.resolve()
+        }
+        await browserExpect(panel.getByRole('alert')).toContainText('Could not load attachments')
+        await panel.getByRole('button', { name: 'Retry', exact: true }).click()
+        await browserExpect(panel.getByRole('heading', { name: '测量数据' })).toBeVisible()
+        expect(indexAttempts).toBe(2)
+      }
+    )
+  })
 
   test('replay review records use verified archive fallback and retry metadata failures', async () => {
     const browser = await chromium.launch()
