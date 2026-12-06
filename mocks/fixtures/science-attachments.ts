@@ -1,14 +1,11 @@
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { list } from 'tar'
 import { digest, packScience } from './science-package'
 
-const fixtures = new Map<number, ReturnType<typeof readSample>>()
+const fixtures = new Map<number, ReturnType<typeof readScienceFixture>>()
 
-async function readSample(version: number) {
-  const bytes = await readFile(
-    join(process.cwd(), 'mocks/fixtures/science-attachments', `v${version}.science`)
-  )
+export async function readScienceFixture(path: URL) {
+  const bytes = await readFile(path)
   const files = new Map<string, Buffer>()
   const parser = list({
     onReadEntry(entry) {
@@ -25,7 +22,9 @@ async function readSample(version: number) {
 }
 
 export function scienceAttachmentSample(version: 1 | 2) {
-  const sample = fixtures.get(version) ?? readSample(version)
+  const sample =
+    fixtures.get(version) ??
+    readScienceFixture(new URL(`./science-attachments/v${version}.science`, import.meta.url))
   fixtures.set(version, sample)
   return sample
 }

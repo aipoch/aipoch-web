@@ -3,6 +3,16 @@
 import { type ComponentProps, useState } from 'react'
 import { waitForBrowserMock } from '@/mocks/ready'
 
+export function downloadFileBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  // Keep the URL alive until the browser has accepted the download.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 /** Fetch only on download: cross-origin hash URLs cannot honor an anchor's filename. */
 export const FileDownloadLink = ({
   href,
@@ -35,13 +45,7 @@ export const FileDownloadLink = ({
               signal: AbortSignal.timeout(120_000)
             })
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
-            const url = URL.createObjectURL(await response.blob())
-            const link = document.createElement('a')
-            link.href = url
-            link.download = download
-            link.click()
-            // Keep the URL alive until the browser has accepted the download.
-            setTimeout(() => URL.revokeObjectURL(url), 1000)
+            downloadFileBlob(await response.blob(), download)
           } catch (error) {
             setError(error instanceof Error ? error.message : 'Failed to download')
           } finally {

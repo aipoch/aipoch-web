@@ -1,0 +1,623 @@
+'use client'
+
+import { ChevronDown, Download, FileText, Paperclip, X } from 'lucide-react'
+import dynamic from 'next/dynamic'
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import {
+  AttachmentMismatch,
+  assertSameAttachmentSession,
+  attachmentUrl,
+  checkAttachmentDiscovery,
+  downloadAttachmentArchive,
+  loadAttachmentIndex,
+  MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES,
+  MAX_ATTACHMENT_PREVIEW_BYTES,
+  previewAttachmentBlob,
+  refreshAttachmentIndex
+} from '@/lib/science-package/attachment-download'
+import type {
+  AttachmentFile,
+  AttachmentIndex,
+  ReplayAttachments
+} from '@/lib/science-package/attachment-index'
+import type { UseCasePackage } from '@/lib/use-case-types'
+import { formatByteSize } from './artifact-preview'
+import styles from './case-detail-attachments.module.css'
+import { extensionOf, type PreviewKind, previewKindFor } from './preview-kind'
+
+const PreviewLoading = () => <p role="status">Loading preview…</p>
+
+const AttachmentMarkdown = dynamic(
+  () => import('./attachment-markdown').then((module) => module.AttachmentMarkdown),
+  { ssr: false, loading: PreviewLoading }
+)
+const FileTextContent = dynamic(
+  () => import('./file-preview').then((module) => module.FileTextContent),
+  { ssr: false, loading: PreviewLoading }
+)
+const FileImageContent = dynamic(
+  () => import('./file-preview').then((module) => module.FileImageContent),
+  { ssr: false, loading: PreviewLoading }
+)
+
+type Discovery = Awaited<ReturnType<typeof checkAttachmentDiscovery>>
+type ExtractedSource = Exclude<Discovery, 'missing' | null>
+type ArchiveListing = Extract<ReplayAttachments, { index: AttachmentIndex }>
+type Listing = { source: ExtractedSource; index: AttachmentIndex } | ArchiveListing
+
+type Panel =
+  | { status: 'list-loading' | 'empty' }
+  | { status: 'list-error' | 'archive-loading'; file?: AttachmentFile }
+  | { status: 'archive-error'; message: string; file?: AttachmentFile }
+  | { status: 'file-loading' | 'file-error' | 'download-only'; file: AttachmentFile }
+  | { status: 'text'; file: AttachmentFile; blob: Blob; kind: AttachmentTextKind; text: string }
+  | { status: 'image'; file: AttachmentFile; blob: Blob; mimeType: string }
+  | { status: 'image-error'; file: AttachmentFile; blob: Blob }
+
+type AttachmentTextKind = Exclude<PreviewKind, 'image' | 'pdf'>
+type AttachmentPreview = { kind: AttachmentTextKind } | { kind: 'image'; mimeType: string }
+
+const rasterMimeTypes: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp'
+}
+
+const resourceKinds = { skill: 'Skills', connector: 'Connectors', specialist: 'Specialists' }
+const resourceType = { skill: 'Skill', connector: 'Connector', specialist: 'Specialist' }
+
+function previewFor(file: AttachmentFile): AttachmentPreview | undefined {
+  if (file.resource) return
+  // The preview classifier also accepts URL paths. Encode the raw index filename first.
+  const name = encodeURIComponent(file.name)
+  const extension = extensionOf(name)
+  const mimeType = rasterMimeTypes[extension]
+  if (typeof mimeType === 'string')
+    return file.size <= MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES ? { kind: 'image', mimeType } : undefined
+
+  if (file.size > MAX_ATTACHMENT_PREVIEW_BYTES) return
+  const kind =
+    extension === 'tsv' ? 'text' : (previewKindFor(name) ?? previewKindFor(name, file.mimeType))
+  if (kind && kind !== 'image' && kind !== 'pdf') return { kind }
+}
+
+const defaultFile = (index: AttachmentIndex) =>
+  index.files.find((file) => file.name === 'attachment.md') ??
+  index.files.find((file) => previewFor(file))
+
+function AttachmentImage({
+  panel,
+  onError
+}: {
+  panel: Extract<Panel, { status: 'image' }>
+  onError: () => void
+}) {
+  const { blob, mimeType, file } = panel
+  const [url, setUrl] = useState<string>()
+  useEffect(() => {
+    const url = URL.createObjectURL(blob.slice(0, blob.size, mimeType))
+    setUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [blob, mimeType])
+  if (!url) return <p role="status">Loading preview…</p>
+  return <FileImageContent file={{ name: file.name, mimeType, url }} fitOnOpen onError={onError} />
+}
+
+function AttachmentDownload({ name, source }: { name: string; source: Blob | string }) {
+  const [blobUrl, setBlobUrl] = useState<string>()
+  useEffect(() => {
+    if (typeof source === 'string') return
+    const url = URL.createObjectURL(source.slice(0, source.size, 'application/octet-stream'))
+    setBlobUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [source])
+  const href = typeof source === 'string' ? source : blobUrl
+  if (!href) return null
+  return (
+    <a className={styles.control} href={href} download={name} aria-label={`Download ${name}`}>
+      <Download size={15} aria-hidden="true" />
+      Download
+    </a>
+  )
+}
+
+function DetailAttachmentPanel({
+  packageInfo,
+  extractedBaseUrl
+}: {
+  packageInfo: UseCasePackage
+  extractedBaseUrl?: string
+}) {
+  const listId = useId()
+  const toggle = useRef<HTMLButtonElement>(null)
+  const previewHeading = useRef<HTMLHeadingElement>(null)
+  const request = useRef<AbortController | null>(null)
+  const acceptedIndex = useRef<AttachmentIndex>(undefined)
+  const [discovery, setDiscovery] = useState<Discovery | 'error' | undefined>(
+    extractedBaseUrl ? undefined : 'missing'
+  )
+  const [expanded, setExpanded] = useState(false)
+  const [listing, setListing] = useState<Listing>()
+  const [panel, setPanel] = useState<Panel>()
+  const file = panel && 'file' in panel ? panel.file : undefined
+
+  useEffect(() => {
+    if (!extractedBaseUrl) return
+    const controller = new AbortController()
+    checkAttachmentDiscovery(extractedBaseUrl, controller.signal).then(
+      (source) => {
+        if (!controller.signal.aborted) setDiscovery(source)
+      },
+      () => {
+        if (!controller.signal.aborted) setDiscovery('error')
+      }
+    )
+    return () => controller.abort()
+  }, [extractedBaseUrl])
+
+  useEffect(() => () => request.current?.abort(), [])
+
+  const beginRequest = () => {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    return controller.signal
+  }
+
+  const readFile = async (
+    initialListing: Listing,
+    initialFile: AttachmentFile,
+    signal: AbortSignal,
+    retry = false
+  ) => {
+    let currentListing = initialListing
+    let currentFile = initialFile
+    setPanel({ status: 'file-loading', file: currentFile })
+
+    const read = async (refresh: boolean) => {
+      signal.throwIfAborted()
+      const preview = previewFor(currentFile)
+      if (!preview) {
+        setPanel({ status: 'download-only', file: currentFile })
+        return
+      }
+      const blob =
+        'source' in currentListing
+          ? await previewAttachmentBlob(currentListing.source.base, currentFile, signal, refresh)
+          : currentListing.files[currentFile.id]
+      signal.throwIfAborted()
+      if (preview.kind === 'image') {
+        setPanel({ status: 'image', file: currentFile, blob, mimeType: preview.mimeType })
+      } else {
+        const text = await blob.text()
+        signal.throwIfAborted()
+        setPanel({ status: 'text', file: currentFile, blob, kind: preview.kind, text })
+      }
+    }
+
+    const refreshIndex = async () => {
+      if (!('source' in currentListing)) return true
+      let refreshed: Awaited<ReturnType<typeof refreshAttachmentIndex>>
+      try {
+        refreshed = await refreshAttachmentIndex(
+          currentListing.source,
+          acceptedIndex.current,
+          signal
+        )
+        signal.throwIfAborted()
+      } catch {
+        if (!signal.aborted) {
+          setListing(undefined)
+          setPanel({ status: 'list-error', file: currentFile })
+        }
+        return false
+      }
+      if (!refreshed) {
+        setDiscovery(null)
+        setListing(undefined)
+        setPanel({ status: 'empty' })
+        return false
+      }
+      currentListing = refreshed
+      acceptedIndex.current = refreshed.index
+      setDiscovery(refreshed.source)
+      setListing(refreshed)
+      // A file can be renamed during a refresh. The same filename can also be reused by a new ID.
+      const replacement = refreshed.index.files.find(({ id }) => id === currentFile.id)
+      if (!replacement) {
+        setPanel({ status: 'file-error', file: currentFile })
+        return false
+      }
+      currentFile = replacement
+      return true
+    }
+
+    try {
+      if (retry && !(await refreshIndex())) return
+      try {
+        await read(retry)
+      } catch (error) {
+        if (retry || !(error instanceof AttachmentMismatch) || !('source' in currentListing))
+          throw error
+        if (await refreshIndex()) await read(true)
+      }
+    } catch {
+      if (!signal.aborted) setPanel({ status: 'file-error', file: currentFile })
+    }
+  }
+
+  const showListing = async (
+    next: Listing,
+    signal: AbortSignal,
+    previousSelection?: AttachmentFile
+  ) => {
+    assertSameAttachmentSession(next.index, acceptedIndex.current)
+    acceptedIndex.current = next.index
+    setListing(next)
+    const selected = previousSelection
+      ? next.index.files.find(({ id }) => id === previousSelection.id)
+      : defaultFile(next.index)
+    if (selected) {
+      await readFile(next, selected, signal)
+    } else {
+      setPanel(previousSelection ? { status: 'file-error', file: previousSelection } : undefined)
+    }
+  }
+
+  const loadList = async (refresh = false) => {
+    if (!extractedBaseUrl) return
+    if (refresh) previewHeading.current?.focus({ preventScroll: true })
+    const signal = beginRequest()
+    setListing(undefined)
+    setPanel({ status: 'list-loading' })
+    try {
+      const source =
+        refresh || !discovery || discovery === 'error' || discovery === 'missing'
+          ? await checkAttachmentDiscovery(extractedBaseUrl, signal, refresh)
+          : discovery
+      signal.throwIfAborted()
+      setDiscovery(source)
+      if (!source || source === 'missing') {
+        setPanel(source === 'missing' ? { status: 'list-error', file } : { status: 'empty' })
+        return
+      }
+      const index = await loadAttachmentIndex(source.base, source.features, signal, refresh)
+      signal.throwIfAborted()
+      await showListing({ source, index }, signal, file)
+    } catch {
+      if (!signal.aborted) setPanel({ status: 'list-error', file })
+    }
+  }
+
+  const checkArchive = async () => {
+    previewHeading.current?.focus({ preventScroll: true })
+    const signal = beginRequest()
+    setPanel({ status: 'archive-loading', file })
+    try {
+      const archive = await downloadAttachmentArchive(packageInfo, signal)
+      signal.throwIfAborted()
+      if (!archive) {
+        if (acceptedIndex.current || (discovery && typeof discovery !== 'string'))
+          throw new Error('The verified package has no attachment index.')
+        setDiscovery(null)
+        setListing(undefined)
+        setPanel({ status: 'empty' })
+        return
+      }
+      await showListing(archive, signal, file)
+    } catch (error) {
+      if (!signal.aborted)
+        setPanel({
+          status: 'archive-error',
+          file,
+          message: error instanceof Error ? error.message : 'The package could not be read.'
+        })
+    }
+  }
+
+  const close = () => {
+    request.current?.abort()
+    setExpanded(false)
+    setListing(undefined)
+    setPanel(undefined)
+    toggle.current?.focus()
+  }
+
+  const onEscape = (event: KeyboardEvent) => {
+    if (!expanded || event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+  }
+
+  if (!discovery && !expanded) return null
+
+  const select = (file: AttachmentFile, moveFocus = false) => {
+    if (!listing) return
+    if (moveFocus || window.matchMedia('(width < 64rem)').matches) previewHeading.current?.focus()
+    else previewHeading.current?.scrollIntoView({ block: 'nearest' })
+    void readFile(listing, file, beginRequest())
+  }
+
+  const fileRow = (attachment: AttachmentFile) => (
+    <li key={attachment.id}>
+      <button
+        type="button"
+        className={styles.file}
+        aria-pressed={file?.id === attachment.id}
+        onClick={(event) => select(attachment, event.detail === 0)}
+      >
+        <FileText size={16} aria-hidden="true" />
+        <span>
+          {attachment.name}
+          {attachment.resource ? <small>{attachment.resource.name}</small> : null}
+        </span>
+      </button>
+    </li>
+  )
+
+  const currentFile = listing?.index.files.find(({ id }) => id === file?.id)
+  let downloadSource: Blob | string | undefined
+  if (currentFile && listing && panel) {
+    if ('blob' in panel) downloadSource = panel.blob
+    else if (panel.status === 'download-only')
+      downloadSource =
+        'source' in listing
+          ? attachmentUrl(listing.source.base, currentFile.name)
+          : listing.files[currentFile.id]
+  }
+
+  const archiveControl = (
+    <button type="button" className={styles.control} onClick={() => void checkArchive()}>
+      Check the full package
+    </button>
+  )
+  const retryList = extractedBaseUrl ? (
+    <button type="button" className={styles.control} onClick={() => void loadList(true)}>
+      Retry
+    </button>
+  ) : null
+
+  const renderPreview = () => {
+    if (!panel)
+      return (
+        <p>
+          {listing?.index.files.length === 0
+            ? 'This package lists reference-only resources.'
+            : 'Select a file to preview or download.'}
+        </p>
+      )
+    switch (panel.status) {
+      case 'list-loading':
+        return <p role="status">Loading attachment list…</p>
+      case 'archive-loading':
+        return <p role="status">Downloading and verifying the session package…</p>
+      case 'empty':
+        return <p role="status">This case has no attachments.</p>
+      case 'list-error':
+        return (
+          <>
+            <p role="alert">
+              {discovery === 'error'
+                ? 'Could not check for attachments.'
+                : 'Could not load the attachment list.'}
+            </p>
+            <div className={styles.actions}>
+              {retryList}
+              {archiveControl}
+            </div>
+            <p className={styles.hint}>
+              Checking the full package downloads and verifies the archive.
+            </p>
+          </>
+        )
+      case 'archive-error':
+        return (
+          <>
+            <p role="alert">Could not check the full package. {panel.message}</p>
+            <div className={styles.actions}>
+              {retryList}
+              {archiveControl}
+            </div>
+          </>
+        )
+      case 'file-loading':
+        return <p role="status">Loading preview…</p>
+      case 'file-error':
+        return (
+          <>
+            <p role="alert">
+              {currentFile
+                ? 'Could not verify or read this attachment.'
+                : 'This attachment is no longer listed. Select another item.'}
+            </p>
+            <div className={styles.actions}>
+              {listing && currentFile ? (
+                <button
+                  type="button"
+                  className={styles.control}
+                  onClick={() => {
+                    previewHeading.current?.focus({ preventScroll: true })
+                    void readFile(listing, panel.file, beginRequest(), true)
+                  }}
+                >
+                  Retry
+                </button>
+              ) : null}
+              {listing && 'source' in listing ? archiveControl : null}
+            </div>
+          </>
+        )
+      case 'download-only':
+        return <p>This file cannot be previewed here. Download it to view it.</p>
+      case 'image-error':
+        return <p role="alert">This image could not be displayed. Download it to view it.</p>
+      case 'image':
+        return (
+          <AttachmentImage
+            key={`${panel.file.id}:${panel.file.sha256}`}
+            panel={panel}
+            onError={() =>
+              setPanel((current) =>
+                current === panel
+                  ? { status: 'image-error', file: panel.file, blob: panel.blob }
+                  : current
+              )
+            }
+          />
+        )
+      case 'text':
+        return panel.kind === 'markdown' && listing ? (
+          <div className={styles.markdown}>
+            <AttachmentMarkdown
+              index={listing.index}
+              text={panel.text}
+              onFile={(file) => select(file, true)}
+            />
+          </div>
+        ) : (
+          <FileTextContent kind={panel.kind} name={panel.file.name} text={panel.text} />
+        )
+    }
+  }
+
+  const index = listing?.index
+  const uncategorized = index?.files.filter(
+    ({ name, categoryId, resource }) => name !== 'attachment.md' && categoryId === null && !resource
+  )
+  const note = index?.files.find(({ name }) => name === 'attachment.md')
+
+  return (
+    <>
+      <section
+        aria-label="Session package attachments"
+        className={styles.banner}
+        data-case-detail-attachment-list=""
+        data-attachment-expanded={expanded}
+        onKeyDown={onEscape}
+      >
+        <button
+          type="button"
+          ref={toggle}
+          className={styles.toggle}
+          data-case-detail-attachment-toggle=""
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => {
+            if (expanded) {
+              close()
+              return
+            }
+            setExpanded(true)
+            if (typeof discovery === 'string') setPanel({ status: 'list-error' })
+            else void loadList()
+          }}
+        >
+          <Paperclip className={styles.clip} size={17} aria-hidden="true" />
+          Session package attachments
+          <ChevronDown className={styles.chevron} size={16} aria-hidden="true" />
+        </button>
+        <div id={listId} hidden={!expanded}>
+          {expanded && index ? (
+            <div className={styles.list}>
+              {note ? <ul className={styles.note}>{fileRow(note)}</ul> : null}
+              {uncategorized?.length ? (
+                <div className={styles.group}>
+                  <h3>Files</h3>
+                  <ul>{uncategorized.map(fileRow)}</ul>
+                </div>
+              ) : null}
+              {index.categories.map((category) => {
+                const files = index.files.filter(({ categoryId }) => category.id === categoryId)
+                return files.length ? (
+                  <div className={styles.group} key={category.id}>
+                    <h3>{category.name}</h3>
+                    <ul>{files.map(fileRow)}</ul>
+                  </div>
+                ) : null
+              })}
+              {(['skill', 'connector', 'specialist'] as const).map((kind) => {
+                const files = index.files.filter(({ resource }) => resource?.kind === kind)
+                const references =
+                  index.resourceReferences?.filter((ref) => ref.kind === kind) ?? []
+                return files.length || references.length ? (
+                  <div className={styles.group} key={kind}>
+                    <h3>{resourceKinds[kind]}</h3>
+                    <ul>
+                      {files.map(fileRow)}
+                      {references.map((ref) => (
+                        <li key={ref.id} className={styles.reference}>
+                          {ref.name}
+                          <small>{resourceType[kind]} · Reference only</small>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null
+              })}
+            </div>
+          ) : null}
+        </div>
+      </section>
+      {expanded ? (
+        <section
+          aria-label="Attachment preview"
+          className={`${styles.preview} osp-session`}
+          data-case-detail-attachment-preview=""
+          onKeyDown={onEscape}
+        >
+          <header className={styles.previewHeader}>
+            <h2 ref={previewHeading} tabIndex={-1}>
+              {currentFile?.name ?? 'File preview'}
+              {currentFile ? <small>{formatByteSize(currentFile.size)}</small> : null}
+            </h2>
+            <div className={styles.actions}>
+              {downloadSource && currentFile ? (
+                <AttachmentDownload
+                  key={`${currentFile.id}:${currentFile.sha256}:${typeof downloadSource}`}
+                  name={currentFile.name}
+                  source={downloadSource}
+                />
+              ) : null}
+              <button
+                type="button"
+                className={styles.control}
+                aria-label="Close attachment preview"
+                onClick={close}
+              >
+                <X aria-hidden="true" size={17} />
+              </button>
+            </div>
+          </header>
+          <div className={styles.previewBody}>{renderPreview()}</div>
+        </section>
+      ) : null}
+    </>
+  )
+}
+
+export function CaseDetailAttachments({
+  packageInfo,
+  extractedBaseUrl = packageInfo.extractedBaseUrl
+}: {
+  packageInfo: UseCasePackage
+  extractedBaseUrl?: string
+}) {
+  return (
+    <DetailAttachmentPanel
+      key={JSON.stringify([
+        extractedBaseUrl,
+        packageInfo.url,
+        packageInfo.importUrl,
+        packageInfo.sha256,
+        packageInfo.sizeBytes
+      ])}
+      packageInfo={packageInfo}
+      extractedBaseUrl={extractedBaseUrl}
+    />
+  )
+}

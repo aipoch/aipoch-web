@@ -9,12 +9,14 @@ import { selectRelatedUseCases } from '@/lib/related-use-cases'
 import type { UseCaseIndexEntry } from '@/lib/use-case-types'
 import { fetchUseCaseAssetText } from '@/service/open-science-use-case-assets'
 import { fetchUseCaseDetail, fetchUseCaseList } from '@/service/open-science-use-cases.server'
+import { CaseDetailAttachments } from '../_components/case-detail-attachments'
 import { GuidedLabView } from '../_components/guided-lab-view'
 import { ScienceImportProvider } from '../_components/science-import-controls'
 import { ShareRow } from '../_components/share-row'
 import { UseCaseActions } from '../_components/use-case-actions'
 import { UseCaseBackLink } from '../_components/use-case-navigation'
 import { UseCaseVideoPlayer } from '../_components/use-case-video'
+import styles from './case-detail.module.css'
 import { buildUseCaseStructuredData } from './structured-data'
 
 // Markdown styles come from app/globals.css → session-transcript.css; do not
@@ -183,7 +185,7 @@ export default async function OpenScienceUseCaseIntroPage({ params }: PageProps)
       <JsonLd data={buildUseCaseStructuredData(useCase)} />
       <main id="top" className={`-mt-[var(--nav-h)] flex-1 ${surfaceClass} text-[#10110f]`}>
         <section className="pt-[var(--nav-h)]">
-          <div className={`${shellClass} pb-12 pt-14 lg:pt-16`}>
+          <div data-case-detail-workspace className={`${styles.workspace} pb-12 pt-14 lg:pt-16`}>
             <UseCaseBackLink
               href="/open-science/use-cases"
               className="text-[13px] font-medium text-[#73746e] transition-colors hover:text-[#10110f]"
@@ -217,7 +219,9 @@ export default async function OpenScienceUseCaseIntroPage({ params }: PageProps)
               ) : null}
             </div>
 
-            <h1 className={`${headingClass} mt-4 text-[clamp(32px,4.2vw,52px)] leading-[1.1]`}>
+            <h1
+              className={`${styles.title} ${headingClass} mt-4 text-[clamp(32px,4.2vw,52px)] leading-[1.1]`}
+            >
               {useCase.title}
             </h1>
 
@@ -243,21 +247,34 @@ export default async function OpenScienceUseCaseIntroPage({ params }: PageProps)
               </UseCaseActions>
             </div>
 
-            {heroImageUrl ? (
-              <div className="relative mt-8 overflow-hidden border border-[#e4e4df] bg-white">
-                {/* biome-ignore lint/performance/noImgElement: exported artifact asset, no Next image rewriting needed. */}
-                <img
-                  src={heroImageUrl}
-                  alt={useCase.title}
-                  className="block h-auto w-full"
-                  loading="lazy"
-                  decoding="async"
+            <div className={styles.body}>
+              {useCase.package ? (
+                <CaseDetailAttachments
+                  key={useCase.slug}
+                  packageInfo={useCase.package}
+                  extractedBaseUrl={useCase.package.extractedBaseUrl}
                 />
-                {useCase.video ? (
-                  <UseCaseVideoPlayer key={useCase.video.id} video={useCase.video} />
+              ) : null}
+              <div className={styles.summary}>
+                {heroImageUrl ? (
+                  <div
+                    className={`${styles.cover} relative mt-8 overflow-hidden border border-[#e4e4df] bg-white`}
+                  >
+                    {/* biome-ignore lint/performance/noImgElement: exported artifact asset, no Next image rewriting needed. */}
+                    <img
+                      src={heroImageUrl}
+                      alt={useCase.title}
+                      className="block h-auto w-full"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    {useCase.video ? (
+                      <UseCaseVideoPlayer key={useCase.video.id} video={useCase.video} />
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
-            ) : null}
+            </div>
           </div>
         </section>
 

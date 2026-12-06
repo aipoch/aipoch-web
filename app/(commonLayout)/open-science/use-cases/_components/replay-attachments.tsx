@@ -2,15 +2,14 @@
 
 import { ChevronDown, Paperclip } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import {
   AttachmentMismatch,
   attachmentUrl,
   discoverAttachments,
   loadAttachmentIndex,
   MAX_ATTACHMENT_PREVIEW_BYTES,
-  previewAttachmentText
+  previewAttachmentText,
+  refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
 import type {
   AttachmentFile,
@@ -18,6 +17,8 @@ import type {
   ReplayAttachments as AttachmentSource
 } from '@/lib/science-package/attachment-index'
 import { formatByteSize } from './artifact-preview'
+import { AttachmentMarkdown } from './attachment-markdown'
+import { downloadFileBlob } from './file-download-link'
 
 type ArchiveSource = Extract<AttachmentSource, { index: AttachmentIndex }>
 type CdnSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
@@ -35,77 +36,6 @@ const canPreview = (file: AttachmentFile) =>
   !file.resource &&
   file.size <= MAX_ATTACHMENT_PREVIEW_BYTES &&
   /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name)
-
-function saveArchiveFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob.slice(0, blob.size, 'application/octet-stream'))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
-
-function MarkdownPreview({
-  text,
-  index,
-  onFile
-}: {
-  text: string
-  index: AttachmentIndex
-  onFile: (file: AttachmentFile) => void
-}) {
-  const resolve = (href?: string) => {
-    if (href?.startsWith('https://')) {
-      try {
-        const external = new URL(href)
-        if (!external.username && !external.password) return { url: external.href }
-      } catch {
-        return {}
-      }
-    }
-    try {
-      const name = decodeURIComponent(href ?? '').replace(/^\.\//, '')
-      return { file: index.files.find((file) => file.name === name) }
-    } catch {
-      return {}
-    }
-  }
-  const link = (href: string | undefined, children: React.ReactNode) => {
-    const target = resolve(href)
-    if (target.url)
-      return (
-        <a href={target.url} target="_blank" rel="noreferrer">
-          {children}
-        </a>
-      )
-    const file = target.file
-    return file ? (
-      <button type="button" className={control} onClick={() => onFile(file)}>
-        {children}
-      </button>
-    ) : (
-      children
-    )
-  }
-  return (
-    <div className="prose prose-sm max-w-none break-words">
-      <ReactMarkdown
-        skipHtml
-        remarkPlugins={[remarkGfm]}
-        urlTransform={(href) => {
-          const target = resolve(href)
-          return target.url || target.file ? href : ''
-        }}
-        components={{
-          a: ({ href, children }) => link(href, children),
-          img: ({ src, alt }) => link(typeof src === 'string' ? src : undefined, alt || 'Image')
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  )
-}
 
 function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () => void }) {
   const panelId = useId()
@@ -159,7 +89,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
       link.href = attachmentUrl(source.base, file.name)
       link.download = file.name
       link.click()
-    } else saveArchiveFile(source.files[file.id], file.name)
+    } else downloadFileBlob(source.files[file.id], file.name)
   }
 
   const show = async (file: AttachmentFile) => {
@@ -175,22 +105,17 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
           text = await previewAttachmentText(source.base, file, controller.signal)
         } catch (error) {
           if (!(error instanceof AttachmentMismatch)) throw error
-          const latest = await refreshSource(source, controller.signal)
-          if (!latest) return
-          const updated = await loadAttachmentIndex(
-            latest.base,
-            latest.features,
-            controller.signal,
-            true
-          )
+          const updated = await refreshAttachmentIndex(source, index, controller.signal)
           if (controller.signal.aborted) return
-          setIndex(updated)
-          if (updated.projectId !== index?.projectId || updated.sessionId !== index.sessionId)
-            throw error
-          const replacement = updated.files.find(({ id }) => id === file.id)
+          if (!updated) {
+            onRemoved?.()
+            return
+          }
+          setIndex(updated.index)
+          const replacement = updated.index.files.find(({ id }) => id === file.id)
           if (!replacement || !canPreview(replacement)) throw error
           current = replacement
-          text = await previewAttachmentText(source.base, current, controller.signal, true)
+          text = await previewAttachmentText(updated.source.base, current, controller.signal, true)
         }
       } else text = await source.files[file.id].text()
       if (!controller.signal.aborted) setPreview({ status: 'ready', file: current, text })
@@ -323,7 +248,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
                       Could not verify or read this attachment. Try opening it again.
                     </p>
                   ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
-                    <MarkdownPreview
+                    <AttachmentMarkdown
                       index={index}
                       text={preview.text}
                       onFile={(file) => {

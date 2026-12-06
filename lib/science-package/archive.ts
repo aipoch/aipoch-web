@@ -13,6 +13,7 @@ const ENTRY_PATH =
 export const MAX_ARCHIVE_BYTES = 1024 ** 3
 const MAX_EXPANDED_BYTES = 2 * 1024 ** 3
 const MAX_JSON_BYTES = 128 * 1024 ** 2
+const JSON_ENTRIES = new Set(['manifest.json', 'session.json', 'records.json', ATTACHMENT_INDEX])
 
 export async function downloadPackage(
   info: UseCasePackage,
@@ -112,8 +113,20 @@ const paxAttachment = (bytes: Uint8Array) => {
   return { path, size: size === undefined ? undefined : Number(size) }
 }
 
-export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEntry>> {
+export async function readArchive(
+  archive: Blob,
+  signal?: AbortSignal
+): Promise<Map<string, ArchiveEntry>> {
+  signal?.throwIfAborted()
   const reader = archive.stream().pipeThrough(new DecompressionStream('gzip')).getReader()
+  const cancel = () => void reader.cancel(signal?.reason).catch(() => {})
+  signal?.addEventListener('abort', cancel, { once: true })
+  const read = async () => {
+    signal?.throwIfAborted()
+    const next = await reader.read()
+    signal?.throwIfAborted()
+    return next
+  }
   let pending = new Uint8Array(0)
   let offset = 0
   let expanded = 0
@@ -121,7 +134,7 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
     const parts: Uint8Array[] = []
     while (size > 0) {
       if (offset === pending.length) {
-        const next = await reader.read()
+        const next = await read()
         if (next.done) throw new Error('The package archive is truncated.')
         pending = next.value
         offset = 0
@@ -160,7 +173,7 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
         if (pending.subarray(offset).some((byte) => byte !== 0))
           throw new Error('Unexpected data after archive end.')
         for (;;) {
-          const next = await reader.read()
+          const next = await read()
           if (next.done) break
           expanded += next.value.length
           if (expanded > MAX_EXPANDED_BYTES || next.value.some((byte) => byte !== 0))
@@ -210,6 +223,8 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
       if (names.has(key) || names.size >= 20000)
         throw new Error('Duplicate entry or too many files in package.')
       names.add(key)
+      if (size > MAX_JSON_BYTES && JSON_ENTRIES.has(path))
+        throw new Error(`${path} exceeds the 128 MiB JSON limit.`)
       const hash = new Sha256()
       let remaining = size
       const body = new ReadableStream<Uint8Array>({
@@ -238,17 +253,46 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
       throw new Error('Missing package attachment index.')
     return entries
   } finally {
+    signal?.removeEventListener('abort', cancel)
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 }
 
-export async function readJson<T>(entry: ArchiveEntry | undefined, name: string): Promise<T> {
+export async function readJson<T>(
+  entry: ArchiveEntry | undefined,
+  name: string,
+  signal?: AbortSignal
+): Promise<T> {
+  signal?.throwIfAborted()
   if (!entry) throw new Error(`Package is missing ${name}.`)
   if (entry.blob.size > MAX_JSON_BYTES) throw new Error(`${name} exceeds the 128 MiB JSON limit.`)
+  const stream = entry.blob.stream()
+  const reader = signal ? stream.getReader() : undefined
+  const cancel = () => void reader?.cancel(signal?.reason).catch(() => {})
+  signal?.addEventListener('abort', cancel, { once: true })
   try {
-    return (await readJsonStream(entry.blob.stream())) as T
+    const readable = reader
+      ? new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              const next = await reader.read()
+              if (next.done) controller.close()
+              else controller.enqueue(next.value)
+            },
+            cancel: (reason) => reader.cancel(reason)
+          },
+          { highWaterMark: 0 }
+        )
+      : stream
+    const value = await readJsonStream(readable)
+    signal?.throwIfAborted()
+    return value as T
   } catch {
+    signal?.throwIfAborted()
     throw new Error(`Invalid JSON in ${name}.`)
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+    reader?.releaseLock()
   }
 }

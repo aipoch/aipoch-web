@@ -1,0 +1,96 @@
+.workspace {
+  width: calc(100% - 40px);
+  margin-inline: auto;
+}
+
+.title {
+  overflow-wrap: anywhere;
+}
+
+.workspace:has(> .body > [data-case-detail-attachment-list]) > .title {
+  padding-bottom: 12px;
+  box-shadow: 0 5px 6px -6px rgb(16 17 15 / 30%);
+}
+
+.body:has(> :where([data-case-detail-attachment-list])) {
+  margin-top: 16px;
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.summary,
+.body > [data-case-detail-attachment-preview] {
+  min-width: 0;
+}
+
+.body > [data-case-detail-attachment-preview] {
+  margin-top: 12px;
+}
+
+@media (min-width: 40rem) {
+  .workspace {
+    width: calc(100% - 80px);
+  }
+}
+
+@media (min-width: 64rem) {
+  .workspace {
+    width: min(90%, 1120px);
+    transition: width 180ms ease-out;
+  }
+
+  .workspace:has(> .body [data-case-detail-attachment-toggle][aria-expanded="true"]) {
+    width: min(calc(100% - 2 * clamp(20px, 3vw, 40px)), 1440px);
+  }
+
+  .body {
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0fr);
+    grid-template-rows: auto 1fr;
+    min-height: 0;
+    column-gap: 0;
+    transition:
+      grid-template-columns 180ms ease-out,
+      column-gap 180ms ease-out,
+      min-height 180ms ease-out;
+  }
+
+  .body:has([data-case-detail-attachment-toggle][aria-expanded="true"]) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    min-height: clamp(32rem, calc(100svh - var(--nav-h) - 8rem), 57.5rem);
+    column-gap: 20px;
+  }
+
+  .body > [data-case-detail-attachment-list] {
+    grid-area: 1 / 1;
+  }
+
+  .summary {
+    grid-area: 2 / 1;
+  }
+
+  .body:has(> [data-case-detail-attachment-list]) .cover {
+    max-width: 640px;
+    margin-inline: auto;
+  }
+
+  .body > [data-case-detail-attachment-preview] {
+    grid-area: 1 / 2 / span 2;
+    align-self: stretch;
+    /* The workspace determines the preview height, even for long files. */
+    contain: size;
+    margin-top: 0;
+    max-height: 57.5rem;
+    overflow: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace,
+  .body {
+    transition: none;
+  }
+}

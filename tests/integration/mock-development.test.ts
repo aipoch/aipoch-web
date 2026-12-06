@@ -3,9 +3,11 @@ import { mkdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { expect as browserExpect, chromium, devices } from '@playwright/test'
-import { getUseCaseOverviewLastModified } from '../../lib/use-case-overview-page-metadata'
-import { referenceOnlySample } from '../../mocks/fixtures/science-attachments'
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
+import {
+  verifyCaseDetailAttachmentJourney,
+  verifyCaseDetailAttachmentRecovery
+} from './use-case-detail-attachments-browser'
 import { verifyImportPreparation } from './use-case-import-browser'
 import {
   verifyCompactionReplay,
@@ -680,10 +682,10 @@ describe('mock development end to end', () => {
       const sitemap = (await (await fetch(`${web}/sitemap.xml`)).text()).replace(/>\s+</g, '><')
       for (const item of manifestSample) {
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}</loc><lastmod>${getUseCaseOverviewLastModified(item.name)}T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-06T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-04T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-06T00:00:00.000Z</lastmod>`
         )
         const detailHtml = await (await fetch(`${web}/open-science/use-cases/${item.name}`)).text()
         expect(detailHtml).toContain(`href="/open-science/use-cases/${item.name}/replay"`)
@@ -796,19 +798,100 @@ describe('mock development end to end', () => {
     }
   }, 120000)
 
+  test('case detail attachments work from the market in desktop and touch Chromium', async () => {
+    await verifyCaseDetailAttachmentJourney(web, api)
+  }, 120000)
+
+  test('case detail attachments cancel, retry, reject corrupt bytes and support older packages', async () => {
+    await verifyCaseDetailAttachmentRecovery(web, api)
+  }, 120000)
+
+  test('case detail selects the first previewable file without a note and leaves references inert', async () => {
+    const setMode = (mode: string) =>
+      fetch(`${api}/__mock/use-case-manifest`, { method: 'PUT', body: JSON.stringify({ mode }) })
+    const url = `${web}/open-science/use-cases/attachment-demo`
+    const prefix = `${api}/use-case-manifest/attachment-demo/attachment/`
+    const indexUrl = `${prefix}attachment.json`
+    const csvName = '测量 #1 50%.csv'
+    const browser = await chromium.launch()
+    try {
+      expect((await setMode('attachment-cdn')).ok).toBe(true)
+      await browserExpect
+        .poll(async () => (await (await fetch(url)).text()).includes('attachment-demo.science'))
+        .toBe(true)
+      const page = await browser.newPage()
+      await page.context().route(indexUrl, async (route) => {
+        const upstream = await route.fetch()
+        const index = await upstream.json()
+        await route.fulfill({
+          response: upstream,
+          json: {
+            ...index,
+            files: index.files.filter((file: { name: string }) => file.name !== 'attachment.md')
+          }
+        })
+      })
+      const assets: string[] = []
+      page.on('request', (request) => {
+        if (request.url().startsWith(prefix)) assets.push(request.url().slice(prefix.length))
+      })
+      await page.goto(url, { waitUntil: 'domcontentloaded' })
+      const open = page.getByRole('button', { name: 'Session package attachments', exact: true })
+      const preview = page.getByRole('region', { name: 'Attachment preview' })
+      await open.click()
+      await browserExpect(preview.getByRole('table')).toBeVisible()
+      await browserExpect(preview.getByRole('heading')).toContainText(csvName)
+      expect(assets).toEqual(['attachment.json', encodeURIComponent(csvName)])
+
+      await page.context().unroute(indexUrl)
+      expect((await setMode('attachment-references-archive')).ok).toBe(true)
+      assets.length = 0
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await open.click()
+      const reference = page.getByRole('listitem').filter({ hasText: 'Catalog reference' })
+      await browserExpect(reference).toContainText('Reference only')
+      await browserExpect(reference.locator('a, button')).toHaveCount(0)
+      expect(assets).toEqual(['attachment.json'])
+    } finally {
+      await browser.close()
+      await setMode('normal')
+    }
+  }, 120000)
+
   test('Science attachment replay uses on-demand CDN objects and verified archive fallback', async () => {
     const controls = `${api}/__mock/use-case-manifest`
-    const update = (mode: string) =>
-      fetch(controls, { method: 'PUT', body: JSON.stringify({ mode }) })
     const replayUrl = `${web}/open-science/use-cases/attachment-demo/replay`
     const galleryUrl = `${web}/open-science/use-cases`
+    const update = async (mode: string) => {
+      const response = await fetch(controls, {
+        method: 'PUT',
+        body: JSON.stringify({ mode }),
+        signal: AbortSignal.timeout(5000)
+      })
+      expect(response.ok).toBe(true)
+      const { revision } = (await response.json()) as { revision: number }
+      // Revalidation runs after the response. Sending this validator proves Next has
+      // adopted the new catalog, even when filenames and package bytes are unchanged.
+      await browserExpect
+        .poll(
+          async () => {
+            const gallery = await fetch(galleryUrl, { signal: AbortSignal.timeout(5000) })
+            await gallery.arrayBuffer()
+            const status = await fetch(controls, { signal: AbortSignal.timeout(5000) })
+            const { lastValidator } = (await status.json()) as { lastValidator: string | null }
+            return lastValidator
+          },
+          { message: `Next must adopt the ${mode} manifest revision`, timeout: 15000 }
+        )
+        .toBe(`"use-case-manifest-${revision}"`)
+    }
     const filename = '测量 #1 50%.csv'
     const prefix = `${api}/use-case-manifest/attachment-demo/attachment/`
     const csv = `${prefix}%E6%B5%8B%E9%87%8F%20%231%2050%25.csv`
     const browser = await chromium.launch()
     try {
-      await renderedHtml(await fetch(galleryUrl))
       const context = await browser.newContext()
+      context.setDefaultTimeout(15000)
       const page = await context.newPage()
       const requests: string[] = []
       context.on('request', (request) => {
@@ -816,17 +899,11 @@ describe('mock development end to end', () => {
           requests.push(request.url())
       })
       for (const mode of ['attachment-cdn', 'attachment-transition', 'attachment-archive']) {
-        expect((await update(mode)).ok).toBe(true)
-        // A warm server serves its previous catalog while revalidating after the response.
-        await browserExpect
-          .poll(async () =>
-            (await (await fetch(replayUrl)).text()).includes('attachment-demo.science')
-          )
-          .toBe(true)
+        await update(mode)
         requests.length = 0
         await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
         const open = page.getByRole('button', { name: 'Attachments', exact: true })
-        await open.waitFor({ timeout: 15000 })
+        await open.waitFor()
         expect(requests).toEqual([])
         await open.click()
         await page.getByRole('heading', { name: '测量数据' }).waitFor()
@@ -854,9 +931,15 @@ describe('mock development end to end', () => {
         if (mode === 'attachment-archive') expect(requests).toEqual([])
 
         const row = page.getByRole('listitem').filter({ hasText: filename })
-        const download = page.waitForEvent('download')
-        await row.getByText('Download', { exact: true }).click()
-        const saved = await download
+        const [saved] = await Promise.all([
+          page.waitForEvent('download'),
+          row
+            .getByRole(mode === 'attachment-archive' ? 'button' : 'link', {
+              name: `Download ${filename}`,
+              exact: true
+            })
+            .click()
+        ])
         expect(saved.suggestedFilename()).toBe(filename)
         const local = await saved.path()
         if (!local) throw new Error('No local browser download')
@@ -866,7 +949,7 @@ describe('mock development end to end', () => {
           page.getByRole('link', { name: 'Download research package' })
         ).toHaveAttribute('href', /attachment-demo\.science$/)
       }
-      expect((await update('attachment-replaced')).ok).toBe(true)
+      await update('attachment-replaced')
       requests.length = 0
       await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
       await page.getByRole('button', { name: 'Attachments', exact: true }).click()
@@ -876,11 +959,7 @@ describe('mock development end to end', () => {
       ).toBeVisible()
       expect(requests).toEqual([`${prefix}attachment.json`, csv, `${prefix}attachment.json`])
 
-      expect((await update('attachment-references-archive')).ok).toBe(true)
-      const { sha256 } = await referenceOnlySample()
-      await browserExpect
-        .poll(async () => (await (await fetch(replayUrl)).text()).includes(sha256))
-        .toBe(true)
+      await update('attachment-references-archive')
       requests.length = 0
       await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
       const referencePanel = page.getByRole('region', { name: 'Research package attachments' })
@@ -892,23 +971,48 @@ describe('mock development end to end', () => {
       await browserExpect(referencePanel.getByRole('button')).toHaveCount(1)
       expect(requests).toEqual([])
 
-      expect((await update('attachment-removed')).ok).toBe(true)
-      const rootManifest = page.waitForResponse((response) =>
-        response.url().endsWith('/attachment-demo/extracted/manifest.json')
-      )
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await rootManifest
+      await update('attachment-removed')
+      await Promise.all([
+        page.waitForResponse((response) =>
+          response.url().endsWith('/attachment-demo/extracted/manifest.json')
+        ),
+        page.reload({ waitUntil: 'domcontentloaded' })
+      ])
       await browserExpect(
         page.getByRole('button', { name: 'Attachments', exact: true })
       ).toHaveCount(0)
+
+      await update('attachment-cdn')
+      const indexUrl = `${prefix}attachment.json`
+      const releaseIndex = Promise.withResolvers<void>()
+      let indexAttempts = 0
+      await context.route(indexUrl, async (route) => {
+        indexAttempts += 1
+        if (indexAttempts > 1) return route.continue()
+        await releaseIndex.promise
+        await route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
+      })
+      await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+      const panel = page.getByRole('region', { name: 'Research package attachments' })
+      const open = panel.getByRole('button', { name: 'Attachments', exact: true })
+      try {
+        await open.click()
+        await browserExpect.poll(() => indexAttempts).toBe(1)
+        await open.click()
+        await browserExpect(open).toHaveAttribute('aria-expanded', 'false')
+        await open.click()
+        await browserExpect(panel.getByRole('status')).toHaveText('Loading attachment list…')
+        expect(indexAttempts).toBe(1)
+      } finally {
+        releaseIndex.resolve()
+      }
+      await browserExpect(panel.getByRole('alert')).toContainText('Could not load attachments')
+      await panel.getByRole('button', { name: 'Retry', exact: true }).click()
+      await browserExpect(panel.getByRole('heading', { name: '测量数据' })).toBeVisible()
+      expect(indexAttempts).toBe(2)
     } finally {
       await browser.close()
       await update('normal')
-      await browserExpect
-        .poll(async () =>
-          (await renderedHtml(await fetch(galleryUrl))).includes(manifestSample[0].title)
-        )
-        .toBe(true)
     }
   }, 120000)
 

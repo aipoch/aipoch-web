@@ -219,9 +219,9 @@ export const sessionRecordFrom = (value: unknown): SessionRecord => {
   return file.session
 }
 
-export const readVerifiedPackage = async (archive: Blob) => {
-  const objects = await readArchive(archive)
-  const manifest = await readJson<Manifest>(objects.get('manifest.json'), 'manifest.json')
+export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) => {
+  const objects = await readArchive(archive, signal)
+  const manifest = await readJson<Manifest>(objects.get('manifest.json'), 'manifest.json', signal)
   validateManifest(manifest)
   const inventoried = new Set<string>()
   for (const entry of manifest.inventory) {
@@ -236,9 +236,14 @@ export const readVerifiedPackage = async (archive: Blob) => {
     | undefined
   if (features.includes(ATTACHMENT_FEATURE)) {
     const index = parseAttachmentIndex(
-      await readJson(objects.get(ATTACHMENT_INDEX), ATTACHMENT_INDEX),
+      await readJson(objects.get(ATTACHMENT_INDEX), ATTACHMENT_INDEX, signal),
       features
     )
+    if (
+      index.projectId !== manifest.source.projectId ||
+      index.sessionId !== manifest.source.sessionId
+    )
+      throw new Error('Attachment index belongs to a different session.')
     inventoried.add(ATTACHMENT_INDEX)
     const files: Record<string, Blob> = {}
     for (const file of index.files) {
@@ -258,11 +263,19 @@ export const readVerifiedPackage = async (archive: Blob) => {
       throw new Error(`Unverified archive entry: ${path}`)
   }
   const session = sessionRecordFrom(
-    await readJson<unknown>(objects.get('session.json'), 'session.json')
+    await readJson<unknown>(objects.get('session.json'), 'session.json', signal)
   )
+  if (
+    attachments &&
+    (session.projectId !== manifest.source.projectId || session.id !== manifest.source.sessionId)
+  )
+    throw new Error('Package source identity mismatch.')
   const records = objects.has('records.json')
-    ? reviewRecordsFrom(await readJson<unknown>(objects.get('records.json'), 'records.json'))
+    ? reviewRecordsFrom(
+        await readJson<unknown>(objects.get('records.json'), 'records.json', signal)
+      )
     : undefined
+  signal?.throwIfAborted()
   return { objects, manifest, session, records, attachments }
 }
 

@@ -9,6 +9,7 @@ import {
 } from '../fixtures/guided-labs'
 import { referenceOnlySample, scienceAttachmentSample } from '../fixtures/science-attachments'
 import { buildCoveragePackage } from '../fixtures/science-coverage-package'
+import { detailAttachmentCases, mockUseCaseCover } from '../fixtures/science-detail-attachments'
 import { standaloneLabAsset } from '../fixtures/standalone-lab-assets'
 
 const packages = new Map(
@@ -52,6 +53,7 @@ export const useCaseManifestHandlers = (origin: string) => {
       lastValidator = request.headers.get('if-none-match')
       const validator = lastValidator
       const responseMode = mode
+      const responseEntries = entries()
       const responseSuffix = titleSuffix
       const etag = `"use-case-manifest-${revision}"`
       const headers = { ETag: etag, 'Cache-Control': 'no-store' }
@@ -62,13 +64,20 @@ export const useCaseManifestHandlers = (origin: string) => {
         notModified += 1
         return new HttpResponse(null, { status: 304, headers })
       }
+      if (responseMode === 'detail-attachments') {
+        const cases = await detailAttachmentCases()
+        return HttpResponse.json(
+          cases.map(({ item }) => ({ ...item, title: `${item.title}${responseSuffix}` })),
+          { headers }
+        )
+      }
       const attachmentPackage = responseMode.startsWith('attachment-')
         ? await attachmentSample(responseMode)
         : undefined
       return HttpResponse.json(
         responseMode === 'empty'
           ? []
-          : entries().map((item) => ({
+          : responseEntries.map((item) => ({
               ...item,
               title: `${item.title}${responseSuffix}`,
               case: {
@@ -119,6 +128,7 @@ export const useCaseManifestHandlers = (origin: string) => {
             'invalid',
             'labs',
             'standalone-labs',
+            'detail-attachments',
             'attachment-cdn',
             'attachment-archive',
             'attachment-references-archive',
@@ -172,6 +182,25 @@ export const useCaseManifestHandlers = (origin: string) => {
       const path = decodeURIComponent(
         new URL(request.url).pathname.slice('/use-case-manifest/'.length)
       )
+      if (mode === 'detail-attachments') {
+        const separator = path.indexOf('/')
+        const detail = (await detailAttachmentCases()).find(
+          ({ item }) => item.name === path.slice(0, separator)
+        )
+        const key = path.slice(separator + 1)
+        const asset = separator > 0 ? detail?.assets.get(key) : undefined
+        if (!detail || !asset) return new HttpResponse(null, { status: 404 })
+        if (key === detail.item.case.file_name) packageRequests += 1
+        return new HttpResponse(asset.bytes as BodyInit, {
+          headers: {
+            'Content-Type': asset.type,
+            'Content-Length': String(asset.bytes.length),
+            ...(asset.downloadName && {
+              'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(asset.downloadName)}`
+            })
+          }
+        })
+      }
       if (mode.startsWith('attachment-') && path.startsWith('attachment-demo/')) {
         const key = path.slice('attachment-demo/'.length)
         const sample = await attachmentSample(mode)
@@ -275,10 +304,9 @@ export const useCaseManifestHandlers = (origin: string) => {
           )
         }
         if (path === `${item.name}/${item.cover.file_name}`) {
-          return new HttpResponse(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="626" height="292"><rect width="626" height="292" fill="#e8e8e4"/><text x="30" y="150" font-size="32">Research case preview</text></svg>',
-            { headers: { 'Content-Type': 'image/svg+xml' } }
-          )
+          return new HttpResponse(mockUseCaseCover, {
+            headers: { 'Content-Type': 'image/svg+xml' }
+          })
         }
         if (item.introduction && path === `${item.name}/${item.introduction.file_name}`)
           return HttpResponse.text(`# ${item.title}\n\nLocal sample introduction.`, {

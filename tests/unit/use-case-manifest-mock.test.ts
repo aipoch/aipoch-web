@@ -69,6 +69,33 @@ test('mock object storage supports conditional GET, updates, empty data and fail
   expect(stats.notModified).toBe(1)
 })
 
+test('a delayed catalog response keeps the entries for its original revision', async () => {
+  const origin = 'http://127.0.0.1:3203'
+  const handlers = useCaseManifestHandlers(origin)
+  const control = `${origin}/__mock/use-case-manifest`
+  const update = (mode: string, delayMs = 0) =>
+    getResponse(
+      handlers,
+      new Request(control, {
+        method: 'PUT',
+        body: JSON.stringify({ mode, delayMs })
+      })
+    )
+  const version = await (await update('normal', 100))?.json()
+  const pending = getResponse(handlers, new Request(`${origin}/use-case-manifest/manifest.json`))
+  // Wait until the GET has captured its revision before switching the catalog.
+  for (;;) {
+    const stats = await getResponse(handlers, new Request(control))
+    if (!stats) throw new Error('Missing mock control response')
+    if ((await stats.json()).requests) break
+    await Bun.sleep(1)
+  }
+  await update('attachment-cdn')
+  const response = await pending
+  expect(response?.headers.get('etag')).toBe(`"use-case-manifest-${version.revision}"`)
+  expect(await response?.json()).toHaveLength(15)
+})
+
 test('serves assets from the published case-name/file-name layout', async () => {
   const origin = 'http://127.0.0.1:3203'
   const handlers = useCaseManifestHandlers(origin)
