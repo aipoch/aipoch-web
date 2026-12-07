@@ -155,10 +155,16 @@ function AttachmentDownload({ name, source }: { name: string; source: Blob | str
   const href = typeof source === 'string' ? source : blobUrl
   if (!href) return null
   return (
-    <a className={styles.control} href={href} download={name} aria-label={`Download ${name}`}>
-      <Download size={15} aria-hidden="true" />
-      Download
-    </a>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button asChild variant="ghost" size="icon-sm">
+          <a href={href} download={name} aria-label={`Download ${name}`}>
+            <Download aria-hidden="true" />
+          </a>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={4}>Download</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -659,21 +665,29 @@ function DetailAttachmentPanel({
           {currentFile ? <small>{formatByteSize(currentFile.size)}</small> : null}
         </h2>
         <div className={styles.actions}>
-          {downloadSource && currentFile ? (
-            <AttachmentDownload
-              key={`${currentFile.id}:${currentFile.sha256}:${typeof downloadSource}`}
-              name={currentFile.name}
-              source={downloadSource}
-            />
-          ) : null}
-          <button
-            type="button"
-            className={styles.control}
-            aria-label="Close attachment preview"
-            onClick={close}
-          >
-            <X aria-hidden="true" size={17} />
-          </button>
+          <TooltipProvider delayDuration={250}>
+            {downloadSource && currentFile ? (
+              <AttachmentDownload
+                key={`${currentFile.id}:${currentFile.sha256}:${typeof downloadSource}`}
+                name={currentFile.name}
+                source={downloadSource}
+              />
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Close attachment preview"
+                  onClick={close}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent sideOffset={4}>Close preview</TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
         </div>
       </header>
       {listing && listing.index.files.length > 0 && (

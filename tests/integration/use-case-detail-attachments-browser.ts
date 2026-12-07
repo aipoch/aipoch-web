@@ -291,9 +291,23 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     }
     expect(await panel.evaluate((element, original) => element === original, panelNode)).toBe(true)
     await capture(page, profile, '06-image', image)
+    const download = panel.getByRole('link', { name: `Download ${fileName.image}` })
+    const close = panel.getByRole('button', { name: 'Close attachment preview' })
+    await expect(download).toHaveText('')
+    await expect(close).toHaveText('')
+    const { width, height } = await bounds(download)
+    const closeBounds = await bounds(close)
+    expect(width).toBe(height)
+    expect([closeBounds.width, closeBounds.height]).toEqual([width, height])
+    if (profile === 'desktop') {
+      await download.hover()
+      await expect(page.getByRole('tooltip', { name: 'Download', exact: true })).toBeVisible()
+      await close.focus()
+      await expect(page.getByRole('tooltip', { name: 'Close preview', exact: true })).toBeVisible()
+    }
     const beforeDownload = network.assets()
     const downloaded = page.waitForEvent('download', { timeout: 10000 })
-    await activate(panel.getByRole('link', { name: `Download ${fileName.image}` }))
+    await activate(download)
     const saved = await downloaded
     expect(saved.suggestedFilename()).toBe(fileName.image)
     const downloadedBytes = await Bun.file(await saved.path()).arrayBuffer()
