@@ -209,6 +209,11 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
       ).toBeLessThanOrEqual(1)
     }
     await expect.poll(async () => (await area(workspace)).height).toBeGreaterThan(collapsed.height)
+    const toolbar = panel.getByRole('toolbar', { name: 'Attachment history' })
+    const back = toolbar.getByRole('button', { name: 'Back', exact: true })
+    const forward = toolbar.getByRole('button', { name: 'Forward', exact: true })
+    await expect(back).toBeDisabled()
+    await expect(forward).toBeDisabled()
     await capture(page, profile, '03-default-note', note)
 
     const observation = panel.getByText(observations, { exact: true })
@@ -228,10 +233,27 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     expect(context.pages()).toHaveLength(1)
     expect(await panel.evaluate((element, original) => element === original, panelNode)).toBe(true)
     await capture(page, profile, '05-note-link', observation)
+    await activate(back)
+    await expect(note).toBeVisible()
+    await expect(forward).toBeEnabled()
+    if (profile === 'desktop') {
+      await back.focus()
+      await back.press('ArrowRight')
+      await expect(forward).toBeFocused()
+      await forward.press('Enter')
+    } else {
+      await activate(forward)
+    }
+    await expect(observation).toBeVisible()
+    await expect(forward).toBeDisabled()
+    await activate(back)
+    await expect(note).toBeVisible()
 
     await activate(file(fileName.image))
     const image = panel.getByRole('img', { name: fileName.image, exact: true })
     await expect(image).toBeVisible()
+    await expect(forward).toBeDisabled()
+    await expect(page).toHaveURL(`${web}${detailPath}`)
     await expect
       .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
       .toBe(640)
@@ -281,6 +303,8 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
       await activate(banner)
     }
     await expect(note).toBeVisible()
+    await expect(back).toBeDisabled()
+    await expect(forward).toBeDisabled()
     await capture(page, profile, '08-reopened', note)
     if (profile === 'mobile') {
       const handle = page.getByRole('separator', { name: 'Resize attachment list height' })

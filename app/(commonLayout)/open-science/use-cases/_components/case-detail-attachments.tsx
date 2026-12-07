@@ -1,7 +1,8 @@
 'use client'
 
-import { ChevronDown, Download, FileText, Paperclip, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronDown, Download, FileText, Paperclip, X } from 'lucide-react'
 import dynamic from 'next/dynamic'
+import { Toolbar } from 'radix-ui'
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -11,6 +12,7 @@ import {
   useState,
   useSyncExternalStore
 } from 'react'
+import { Button } from '@/components/ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import {
   AttachmentMismatch,
@@ -164,6 +166,10 @@ function DetailAttachmentPanel({
   )
   const [expanded, setExpanded] = useState(false)
   const [listing, setListing] = useState<Listing>()
+  const [history, setHistory] = useState<{ ids: string[]; position: number }>({
+    ids: [],
+    position: -1
+  })
   const [panel, setPanel] = useState<Panel>()
   const file = panel && 'file' in panel ? panel.file : undefined
 
@@ -272,6 +278,14 @@ function DetailAttachmentPanel({
     }
   }
 
+  const remember = (id: string) => {
+    setHistory((current) => {
+      if (current.ids[current.position] === id) return current
+      const ids = [...current.ids.slice(0, current.position + 1), id]
+      return { ids, position: ids.length - 1 }
+    })
+  }
+
   const showListing = async (
     next: Listing,
     signal: AbortSignal,
@@ -284,6 +298,7 @@ function DetailAttachmentPanel({
       ? next.index.files.find(({ id }) => id === previousSelection.id)
       : defaultFile(next.index)
     if (selected) {
+      remember(selected.id)
       await readFile(next, selected, signal)
     } else {
       setPanel(previousSelection ? { status: 'file-error', file: previousSelection } : undefined)
@@ -343,6 +358,7 @@ function DetailAttachmentPanel({
 
   const close = () => {
     request.current?.abort()
+    setHistory({ ids: [], position: -1 })
     setExpanded(false)
     setListing(undefined)
     setPanel(undefined)
@@ -360,6 +376,7 @@ function DetailAttachmentPanel({
     if (!listing) return
     if (moveFocus || window.matchMedia('(width < 64rem)').matches) previewHeading.current?.focus()
     else previewHeading.current?.scrollIntoView({ block: 'nearest' })
+    remember(file.id)
     void readFile(listing, file, beginRequest())
   }
 
@@ -380,7 +397,21 @@ function DetailAttachmentPanel({
     </li>
   )
 
-  const currentFile = listing?.index.files.find(({ id }) => id === file?.id)
+  const filesById = new Map(listing?.index.files.map((entry) => [entry.id, entry]))
+  const currentFile = file && filesById.get(file.id)
+  const historyTarget = (step: -1 | 1) => {
+    for (let i = history.position + step; i >= 0 && i < history.ids.length; i += step) {
+      const target = filesById.get(history.ids[i])
+      if (target && target.id !== file?.id) return { file: target, position: i }
+    }
+  }
+  const navigate = (target: ReturnType<typeof historyTarget>) => {
+    if (!listing || !target) return
+    setHistory({ ids: history.ids, position: target.position })
+    void readFile(listing, target.file, beginRequest())
+  }
+  const back = historyTarget(-1)
+  const forward = historyTarget(1)
   let downloadSource: Blob | string | undefined
   if (currentFile && listing && panel) {
     if ('blob' in panel) downloadSource = panel.blob
@@ -612,6 +643,20 @@ function DetailAttachmentPanel({
           </button>
         </div>
       </header>
+      {listing && listing.index.files.length > 0 && (
+        <Toolbar.Root aria-label="Attachment history" className={styles.historyToolbar}>
+          <Toolbar.Button asChild disabled={!back} onClick={() => navigate(back)}>
+            <Button variant="ghost" size="sm">
+              <ArrowLeft aria-hidden="true" /> Back
+            </Button>
+          </Toolbar.Button>
+          <Toolbar.Button asChild disabled={!forward} onClick={() => navigate(forward)}>
+            <Button variant="ghost" size="sm">
+              Forward <ArrowRight aria-hidden="true" />
+            </Button>
+          </Toolbar.Button>
+        </Toolbar.Root>
+      )}
       <div className={styles.previewBody}>{renderPreview()}</div>
     </section>
   )
