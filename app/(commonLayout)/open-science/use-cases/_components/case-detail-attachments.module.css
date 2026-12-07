@@ -243,7 +243,7 @@
   .preview {
     display: flex;
     flex-direction: column;
-    height: calc(100dvh - var(--nav-h));
+    height: calc(100dvh - var(--nav-h) - 2 * var(--preview-edge-gap));
     margin-top: 0;
   }
 

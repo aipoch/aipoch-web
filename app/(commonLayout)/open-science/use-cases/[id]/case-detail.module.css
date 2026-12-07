@@ -28,8 +28,9 @@
     transition: width 180ms ease-out;
   }
   .body [data-case-preview-column] {
+    --preview-edge-gap: 8px;
     position: sticky;
-    top: var(--nav-h);
+    top: calc(var(--nav-h) + var(--preview-edge-gap));
     align-self: flex-start;
   }
 

@@ -536,12 +536,13 @@ export async function verifyResizableCasePreview(web: string, api: string) {
         (el, top) => window.scrollBy(0, el.getBoundingClientRect().top - top),
         top
       )
+      const edgeGap = 8
       const checkDock = async () => {
         await expect
-          .poll(async () => Math.abs((await bounds(panel)).y - top))
+          .poll(async () => Math.abs((await bounds(panel)).y - top - edgeGap))
           .toBeLessThanOrEqual(1)
         const box = await bounds(panel)
-        expect(Math.abs(box.y + box.height - viewportHeight)).toBeLessThanOrEqual(1)
+        expect(Math.abs(viewportHeight - box.y - box.height - edgeGap)).toBeLessThanOrEqual(1)
       }
       await checkDock()
       const heightHandle = page.getByRole('separator', { name: 'Resize attachment list height' })
