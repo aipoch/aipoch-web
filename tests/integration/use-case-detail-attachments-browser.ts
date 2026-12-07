@@ -159,18 +159,18 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
       'href',
       `${detailPath}/replay`
     )
-    const expectBannerBelowActions = async () => {
+    const expectDetailLayout = async () => {
+      await expect(title).toHaveCSS('box-shadow', 'none')
       const toolbarBox = await bounds(actions)
       expect((await bounds(banner)).y).toBeGreaterThanOrEqual(toolbarBox.y + toolbarBox.height)
     }
-    await expectBannerBelowActions()
+    await expectDetailLayout()
     const cover = page.getByRole('img', { name: rainfallTitle, exact: true })
     await cover.scrollIntoViewIfNeeded()
     await expect
       .poll(() => cover.evaluate((image: HTMLImageElement) => image.naturalWidth))
       .toBeGreaterThan(0)
     const collapsed = await area(workspace)
-    await expect(title).not.toHaveCSS('box-shadow', 'none')
     await capture(page, profile, '02-collapsed', title)
 
     await activate(banner)
@@ -182,7 +182,7 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
       `attachment/${fileName.index}`,
       `attachment/${fileName.note}`
     ])
-    await expectBannerBelowActions()
+    await expectDetailLayout()
     const panelNode = await panel.elementHandle()
     const headingBox = await bounds(title)
     const bannerBox = await bounds(banner)
@@ -264,7 +264,7 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     await expect(banner).toHaveAttribute('aria-expanded', 'false')
     await expect(panel).toHaveCount(0)
     await expect.poll(() => area(workspace)).toEqual(collapsed)
-    await expectBannerBelowActions()
+    await expectDetailLayout()
     await capture(page, profile, '07-restored', title)
     if (profile === 'desktop') {
       await expect(banner).toBeFocused()

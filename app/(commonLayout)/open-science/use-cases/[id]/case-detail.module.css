@@ -9,7 +9,6 @@
 
 .workspace:has(> .body > [data-case-detail-attachment-list]) > .title {
   padding-bottom: 12px;
-  box-shadow: 0 5px 6px -6px rgb(16 17 15 / 30%);
 }
 
 .body:has(> :where([data-case-detail-attachment-list])) {
