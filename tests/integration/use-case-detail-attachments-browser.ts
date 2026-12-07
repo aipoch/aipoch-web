@@ -31,7 +31,12 @@ const profiles = {
 type Profile = keyof typeof profiles
 type RunJourney = (context: BrowserContext, profile: Profile) => Promise<void>
 
-async function withOfficialCases(web: string, api: string, run: RunJourney) {
+async function withOfficialCases(
+  web: string,
+  api: string,
+  run: RunJourney,
+  selectedProfiles: Profile[] = ['desktop', 'mobile']
+) {
   const update = (mode: string) =>
     fetch(`${api}/__mock/use-case-manifest`, { method: 'PUT', body: JSON.stringify({ mode }) })
   const browser = await chromium.launch()
@@ -42,7 +47,7 @@ async function withOfficialCases(web: string, api: string, run: RunJourney) {
         (await (await fetch(`${web}${galleryPath}`)).text()).includes(rainfallTitle)
       )
       .toBe(true)
-    for (const profile of ['desktop', 'mobile'] as const) {
+    for (const profile of selectedProfiles) {
       const context = await browser.newContext(profiles[profile])
       context.setDefaultTimeout(15000)
       context.setDefaultNavigationTimeout(30000)
@@ -195,6 +200,9 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
       expect(panelBox.x).toBeGreaterThanOrEqual(bannerBox.x + bannerBox.width - 1)
       expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(headingBox.x + headingBox.width + 1)
     } else {
+      await expect(page.getByRole('separator', { name: 'Resize attachment preview' })).toHaveCount(
+        0
+      )
       expect(panelBox.y).toBeGreaterThanOrEqual(bannerBox.y + bannerBox.height - 1)
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
@@ -465,4 +473,97 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     expect(await packagesServed(api)).toBe(packageCount + 2)
     await capture(page, profile, '18-legacy-replay', composer)
   })
+}
+
+export async function verifyResizableCasePreview(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context, profile) => {
+      const page = await context.newPage()
+      await page.setViewportSize({ width: 1440, height: 650 })
+      const network = observeRainfall(context, api)
+      // Keep the file verifiable while exercising a note longer than the viewport.
+      const paragraphs = Array.from(
+        { length: 45 },
+        (_, i) => `Observation ${i + 1}. ${observations}`
+      ).join('\n\n')
+      const longNote = `# Monitoring stations\n\n${paragraphs}`
+      await context.route(network.asset(fileName.index), async (route) => {
+        const response = await route.fetch()
+        const index = await response.json()
+        const note = index.files.find((file: { name: string }) => file.name === fileName.note)
+        note.size = Buffer.byteLength(longNote)
+        note.sha256 = Bun.CryptoHasher.hash('sha256', longNote, 'hex')
+        await route.fulfill({ response, json: index })
+      })
+      await context.route(network.asset(fileName.note), (route) =>
+        route.fulfill({
+          body: longNote,
+          contentType: 'text/markdown',
+          headers: { 'Access-Control-Allow-Origin': web }
+        })
+      )
+      await page.goto(`${web}${detailPath}`)
+      const { banner, panel, note } = attachmentControls(page, profile)
+      const consent = page.getByRole('button', { name: 'Reject non-essential' })
+      if (await consent.isVisible()) await consent.click()
+      await banner.click()
+      await expect(note).toBeVisible()
+      const handle = page.getByRole('separator', { name: 'Resize attachment preview' })
+      const header = await bounds(page.locator('header[data-nav]'))
+      const top = header.y + header.height
+      const viewportHeight = await page.evaluate(() => window.innerHeight)
+      await banner.evaluate(
+        (el, top) => window.scrollBy(0, el.getBoundingClientRect().top - top),
+        top
+      )
+      const checkDock = async () => {
+        await expect
+          .poll(async () => Math.abs((await bounds(panel)).y - top))
+          .toBeLessThanOrEqual(1)
+        const box = await bounds(panel)
+        expect(Math.abs(box.y + box.height - viewportHeight)).toBeLessThanOrEqual(1)
+      }
+      await checkDock()
+      await capture(page, profile, '10-docked')
+      const leftBox = await bounds(banner)
+      await page.mouse.move(leftBox.x + 12, top + 12)
+      await page.mouse.wheel(0, 100)
+      await expect.poll(async () => (await bounds(banner)).y).toBeLessThan(top - 30)
+      await checkDock()
+      const panelBox = await bounds(panel)
+      const pageY = await page.evaluate(() => window.scrollY)
+      const noteY = (await bounds(note)).y
+      await page.mouse.move(panelBox.x + 30, top + 200)
+      await page.mouse.wheel(0, 210)
+      await expect.poll(async () => (await bounds(note)).y).toBeLessThan(noteY - 80)
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageY)
+      await checkDock()
+      const divider = await bounds(handle)
+      const x = divider.x + divider.width / 2
+      await page.mouse.move(x, top + 150)
+      await page.mouse.down()
+      await page.mouse.move(x + 140, top + 150, { steps: 12 })
+      await page.mouse.up()
+      await expect.poll(async () => (await bounds(panel)).width).toBeLessThan(panelBox.width - 100)
+      await checkDock()
+      await capture(page, profile, '11-resized')
+      const resized = (await bounds(panel)).width
+      await handle.evaluate((el: HTMLElement) => el.focus({ preventScroll: true }))
+      await handle.press('ArrowLeft')
+      await expect.poll(async () => (await bounds(panel)).width).toBeGreaterThan(resized + 1)
+      await page.setViewportSize({ width: 393, height: 727 })
+      await expect(handle).toHaveCount(0)
+      await expect(note).toBeVisible()
+      expect((await bounds(panel)).y).toBeGreaterThan((await bounds(banner)).y)
+      await page.setViewportSize({ width: 1440, height: 650 })
+      await expect(handle).toBeVisible()
+      await expect(note).toBeVisible()
+      await panel.getByRole('button', { name: 'Close attachment preview' }).click()
+      await expect(handle).toHaveCount(0)
+      await expect(banner).toBeFocused()
+    },
+    ['desktop']
+  )
 }

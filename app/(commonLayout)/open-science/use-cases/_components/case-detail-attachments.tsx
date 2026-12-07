@@ -2,7 +2,16 @@
 
 import { ChevronDown, Download, FileText, Paperclip, X } from 'lucide-react'
 import dynamic from 'next/dynamic'
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import {
   AttachmentMismatch,
   assertSameAttachmentSession,
@@ -125,13 +134,25 @@ function AttachmentDownload({ name, source }: { name: string; source: Blob | str
   )
 }
 
+const desktopQuery = '(min-width: 64rem)'
+const isDesktop = () => window.matchMedia(desktopQuery).matches
+const serverDesktop = () => false
+const subscribeDesktop = (notify: () => void) => {
+  const query = window.matchMedia(desktopQuery)
+  query.addEventListener('change', notify)
+  return () => query.removeEventListener('change', notify)
+}
+
 function DetailAttachmentPanel({
   packageInfo,
-  extractedBaseUrl
+  extractedBaseUrl,
+  children
 }: {
   packageInfo: UseCasePackage
   extractedBaseUrl?: string
+  children: ReactNode
 }) {
+  const desktop = useSyncExternalStore(subscribeDesktop, isDesktop, serverDesktop)
   const listId = useId()
   const toggle = useRef<HTMLButtonElement>(null)
   const previewHeading = useRef<HTMLHeadingElement>(null)
@@ -334,8 +355,6 @@ function DetailAttachmentPanel({
     close()
   }
 
-  if (!discovery && !expanded) return null
-
   const select = (file: AttachmentFile, moveFocus = false) => {
     if (!listing) return
     if (moveFocus || window.matchMedia('(width < 64rem)').matches) previewHeading.current?.focus()
@@ -491,121 +510,155 @@ function DetailAttachmentPanel({
   )
   const note = index?.files.find(({ name }) => name === 'attachment.md')
 
-  return (
-    <>
-      <section
-        aria-label="Session package attachments"
-        className={styles.banner}
-        data-case-detail-attachment-list=""
-        data-attachment-expanded={expanded}
-        onKeyDown={onEscape}
+  const banner = (discovery || expanded) && (
+    <section
+      aria-label="Session package attachments"
+      className={styles.banner}
+      data-case-detail-attachment-list=""
+      data-attachment-expanded={expanded}
+      onKeyDown={onEscape}
+    >
+      <button
+        type="button"
+        ref={toggle}
+        className={styles.toggle}
+        data-case-detail-attachment-toggle=""
+        aria-expanded={expanded}
+        aria-controls={listId}
+        onClick={() => {
+          if (expanded) {
+            close()
+            return
+          }
+          setExpanded(true)
+          if (typeof discovery === 'string') setPanel({ status: 'list-error' })
+          else void loadList()
+        }}
       >
-        <button
-          type="button"
-          ref={toggle}
-          className={styles.toggle}
-          data-case-detail-attachment-toggle=""
-          aria-expanded={expanded}
-          aria-controls={listId}
-          onClick={() => {
-            if (expanded) {
-              close()
-              return
-            }
-            setExpanded(true)
-            if (typeof discovery === 'string') setPanel({ status: 'list-error' })
-            else void loadList()
-          }}
-        >
-          <Paperclip className={styles.clip} size={17} aria-hidden="true" />
-          Session package attachments
-          <ChevronDown className={styles.chevron} size={16} aria-hidden="true" />
-        </button>
-        <div id={listId} hidden={!expanded}>
-          {expanded && index ? (
-            <div className={styles.list}>
-              {note ? <ul className={styles.note}>{fileRow(note)}</ul> : null}
-              {uncategorized?.length ? (
-                <div className={styles.group}>
-                  <h3>Files</h3>
-                  <ul>{uncategorized.map(fileRow)}</ul>
+        <Paperclip className={styles.clip} size={17} aria-hidden="true" />
+        Session package attachments
+        <ChevronDown className={styles.chevron} size={16} aria-hidden="true" />
+      </button>
+      <div id={listId} hidden={!expanded}>
+        {expanded && index ? (
+          <div className={styles.list}>
+            {note ? <ul className={styles.note}>{fileRow(note)}</ul> : null}
+            {uncategorized?.length ? (
+              <div className={styles.group}>
+                <h3>Files</h3>
+                <ul>{uncategorized.map(fileRow)}</ul>
+              </div>
+            ) : null}
+            {index.categories.map((category) => {
+              const files = index.files.filter(({ categoryId }) => category.id === categoryId)
+              return files.length ? (
+                <div className={styles.group} key={category.id}>
+                  <h3>{category.name}</h3>
+                  <ul>{files.map(fileRow)}</ul>
                 </div>
-              ) : null}
-              {index.categories.map((category) => {
-                const files = index.files.filter(({ categoryId }) => category.id === categoryId)
-                return files.length ? (
-                  <div className={styles.group} key={category.id}>
-                    <h3>{category.name}</h3>
-                    <ul>{files.map(fileRow)}</ul>
-                  </div>
-                ) : null
-              })}
-              {(['skill', 'connector', 'specialist'] as const).map((kind) => {
-                const files = index.files.filter(({ resource }) => resource?.kind === kind)
-                const references =
-                  index.resourceReferences?.filter((ref) => ref.kind === kind) ?? []
-                return files.length || references.length ? (
-                  <div className={styles.group} key={kind}>
-                    <h3>{resourceKinds[kind]}</h3>
-                    <ul>
-                      {files.map(fileRow)}
-                      {references.map((ref) => (
-                        <li key={ref.id} className={styles.reference}>
-                          {ref.name}
-                          <small>{resourceType[kind]} · Reference only</small>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null
-              })}
-            </div>
+              ) : null
+            })}
+            {(['skill', 'connector', 'specialist'] as const).map((kind) => {
+              const files = index.files.filter(({ resource }) => resource?.kind === kind)
+              const references = index.resourceReferences?.filter((ref) => ref.kind === kind) ?? []
+              return files.length || references.length ? (
+                <div className={styles.group} key={kind}>
+                  <h3>{resourceKinds[kind]}</h3>
+                  <ul>
+                    {files.map(fileRow)}
+                    {references.map((ref) => (
+                      <li key={ref.id} className={styles.reference}>
+                        {ref.name}
+                        <small>{resourceType[kind]} · Reference only</small>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null
+            })}
+          </div>
+        ) : null}
+      </div>
+    </section>
+  )
+  const preview = expanded && (
+    <section
+      aria-label="Attachment preview"
+      className={`${styles.preview} osp-session`}
+      data-case-detail-attachment-preview=""
+      onKeyDown={onEscape}
+    >
+      <header className={styles.previewHeader}>
+        <h2 ref={previewHeading} tabIndex={-1}>
+          {currentFile?.name ?? 'File preview'}
+          {currentFile ? <small>{formatByteSize(currentFile.size)}</small> : null}
+        </h2>
+        <div className={styles.actions}>
+          {downloadSource && currentFile ? (
+            <AttachmentDownload
+              key={`${currentFile.id}:${currentFile.sha256}:${typeof downloadSource}`}
+              name={currentFile.name}
+              source={downloadSource}
+            />
           ) : null}
+          <button
+            type="button"
+            className={styles.control}
+            aria-label="Close attachment preview"
+            onClick={close}
+          >
+            <X aria-hidden="true" size={17} />
+          </button>
         </div>
-      </section>
-      {expanded ? (
-        <section
-          aria-label="Attachment preview"
-          className={`${styles.preview} osp-session`}
-          data-case-detail-attachment-preview=""
-          onKeyDown={onEscape}
+      </header>
+      <div className={styles.previewBody}>{renderPreview()}</div>
+    </section>
+  )
+  const split = expanded && desktop
+  // Keep the document as the left column's scroll container, so the right column
+  // can stick to the site header for the full length of the article.
+  return (
+    <ResizablePanelGroup orientation="horizontal" style={{ height: 'auto', overflow: 'visible' }}>
+      <ResizablePanel
+        id="case-details"
+        defaultSize={split ? '40%' : '100%'}
+        minSize="25%"
+        style={{ overflow: 'visible' }}
+      >
+        {banner}
+        {desktop ? null : preview}
+        {children}
+      </ResizablePanel>
+      {split && (
+        <ResizableHandle
+          withHandle
+          aria-label="Resize attachment preview"
+          className={styles.divider}
+        />
+      )}
+      {split && (
+        <ResizablePanel
+          id="case-preview"
+          data-case-preview-column=""
+          defaultSize="60%"
+          minSize="30%"
+          style={{ overflow: 'visible' }}
         >
-          <header className={styles.previewHeader}>
-            <h2 ref={previewHeading} tabIndex={-1}>
-              {currentFile?.name ?? 'File preview'}
-              {currentFile ? <small>{formatByteSize(currentFile.size)}</small> : null}
-            </h2>
-            <div className={styles.actions}>
-              {downloadSource && currentFile ? (
-                <AttachmentDownload
-                  key={`${currentFile.id}:${currentFile.sha256}:${typeof downloadSource}`}
-                  name={currentFile.name}
-                  source={downloadSource}
-                />
-              ) : null}
-              <button
-                type="button"
-                className={styles.control}
-                aria-label="Close attachment preview"
-                onClick={close}
-              >
-                <X aria-hidden="true" size={17} />
-              </button>
-            </div>
-          </header>
-          <div className={styles.previewBody}>{renderPreview()}</div>
-        </section>
-      ) : null}
-    </>
+          {preview}
+        </ResizablePanel>
+      )}
+    </ResizablePanelGroup>
   )
 }
 
 export function CaseDetailAttachments({
   packageInfo,
-  extractedBaseUrl = packageInfo.extractedBaseUrl
+  extractedBaseUrl = packageInfo.extractedBaseUrl,
+  children
 }: {
   packageInfo: UseCasePackage
   extractedBaseUrl?: string
+  children: ReactNode
 }) {
   return (
     <DetailAttachmentPanel
@@ -618,6 +671,8 @@ export function CaseDetailAttachments({
       ])}
       packageInfo={packageInfo}
       extractedBaseUrl={extractedBaseUrl}
-    />
+    >
+      {children}
+    </DetailAttachmentPanel>
   )
 }

@@ -207,3 +207,37 @@
     transition: none;
   }
 }
+
+.preview {
+  margin-top: 12px;
+}
+
+@media (min-width: 64rem) {
+  .preview {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--nav-h));
+    margin-top: 0;
+  }
+
+  .previewHeader {
+    flex-shrink: 0;
+  }
+
+  .previewBody {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .divider {
+    margin-inline: 9px;
+    align-items: flex-start;
+  }
+
+  .divider > div {
+    position: sticky;
+    top: calc(50dvh + var(--nav-h) / 2);
+    margin-top: 2rem;
+  }
+}

@@ -6,7 +6,8 @@ import { expect as browserExpect, chromium, devices, type Page } from '@playwrig
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
 import {
   verifyCaseDetailAttachmentJourney,
-  verifyCaseDetailAttachmentRecovery
+  verifyCaseDetailAttachmentRecovery,
+  verifyResizableCasePreview
 } from './use-case-detail-attachments-browser'
 import { verifyImportPreparation } from './use-case-import-browser'
 import {
@@ -682,7 +683,7 @@ describe('mock development end to end', () => {
       const sitemap = (await (await fetch(`${web}/sitemap.xml`)).text()).replace(/>\s+</g, '><')
       for (const item of manifestSample) {
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-06T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-07T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
           `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-06T00:00:00.000Z</lastmod>`
@@ -800,6 +801,10 @@ describe('mock development end to end', () => {
 
   test('case detail attachments work from the market in desktop and touch Chromium', async () => {
     await verifyCaseDetailAttachmentJourney(web, api)
+  }, 120000)
+
+  test('case detail preview docks under the header, scrolls and resizes independently', async () => {
+    await verifyResizableCasePreview(web, api)
   }, 120000)
 
   test('case detail attachments cancel, retry, reject corrupt bytes and support older packages', async () => {
