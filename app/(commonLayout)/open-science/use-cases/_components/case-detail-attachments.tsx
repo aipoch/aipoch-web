@@ -101,6 +101,30 @@ const defaultFile = (index: AttachmentIndex) =>
   index.files.find((file) => file.name === 'attachment.md') ??
   index.files.find((file) => previewFor(file))
 
+const graphemes =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : undefined
+
+function AttachmentFileName({ name }: { name: string }) {
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const extension = name.slice(stem.length)
+  const letters = graphemes
+    ? Array.from(graphemes.segment(stem), ({ segment }) => segment)
+    : Array.from(stem)
+  const split = Math.max(Math.ceil(letters.length / 2), letters.length - 4)
+  return (
+    <span className={styles.fileName}>
+      <span className={styles.filePrefix}>{letters.slice(0, split).join('')}</span>
+      <span className={styles.fileEnding}>
+        {letters.slice(split).join('')}
+        {extension}
+      </span>
+    </span>
+  )
+}
+
 function AttachmentImage({
   panel,
   onError
@@ -385,13 +409,21 @@ function DetailAttachmentPanel({
       <button
         type="button"
         className={styles.file}
+        title={attachment.name}
+        aria-label={attachment.name}
+        aria-description={[formatByteSize(attachment.size), attachment.resource?.name]
+          .filter(Boolean)
+          .join(' · ')}
         aria-pressed={file?.id === attachment.id}
         onClick={(event) => select(attachment, event.detail === 0)}
       >
         <FileText size={16} aria-hidden="true" />
-        <span>
-          {attachment.name}
-          {attachment.resource ? <small>{attachment.resource.name}</small> : null}
+        <span className={styles.fileDetails}>
+          <AttachmentFileName name={attachment.name} />
+          <small>
+            {formatByteSize(attachment.size)}
+            {attachment.resource && ` · ${attachment.resource.name}`}
+          </small>
         </span>
       </button>
     </li>

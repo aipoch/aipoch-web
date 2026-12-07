@@ -216,6 +216,9 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     await expect(forward).toBeDisabled()
     await capture(page, profile, '03-default-note', note)
 
+    const textRow = file(fileName.text)
+    await expect(textRow).toHaveAttribute('title', fileName.text)
+    await expect(textRow.locator('small')).toHaveText(`${Buffer.byteLength(observations)} B`)
     const observation = panel.getByText(observations, { exact: true })
     await activate(file(fileName.text))
     await expect(observation).toBeVisible()
@@ -530,11 +533,13 @@ export async function verifyResizableCasePreview(web: string, api: string) {
         { length: 45 },
         (_, i) => `Observation ${i + 1}. ${observations}`
       ).join('\n\n')
+      const longName = 'Repeated rainfall measurements across all stations #1 100%.png'
       const longNote = `# Monitoring stations\n\n${paragraphs}`
       await context.route(network.asset(fileName.index), async (route) => {
         const response = await route.fetch()
         const index = await response.json()
         const note = index.files.find((file: { name: string }) => file.name === fileName.note)
+        index.files.find((file: { name: string }) => file.name === fileName.image).name = longName
         note.size = Buffer.byteLength(longNote)
         note.sha256 = Bun.CryptoHasher.hash('sha256', longNote, 'hex')
         await route.fulfill({ response, json: index })
@@ -575,6 +580,24 @@ export async function verifyResizableCasePreview(web: string, api: string) {
       const preview = await bounds(panel)
       expect(initial.width / (initial.width + preview.width)).toBeCloseTo(0.6, 2)
       await capture(page, profile, '10-docked')
+      const longRow = list.getByRole('button', { name: longName, exact: true })
+      await expect(longRow).toHaveAttribute('title', longName)
+      const ending = longRow.getByText('100%.png', { exact: true })
+      await expect(ending).toBeVisible()
+      expect(
+        await ending.evaluate((element) => {
+          const prefix = element.previousElementSibling
+          const size = element.closest('button')?.querySelector('small')
+          return (
+            size &&
+            prefix &&
+            prefix.clientWidth > 0 &&
+            prefix.scrollWidth > prefix.clientWidth &&
+            element.scrollWidth <= element.clientWidth &&
+            element.getBoundingClientRect().bottom <= size.getBoundingClientRect().top + 1
+          )
+        })
+      ).toBe(true)
       const grip = await bounds(heightHandle)
       const gripX = grip.x + grip.width / 2
       const gripY = grip.y + grip.height / 2

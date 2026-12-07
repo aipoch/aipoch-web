@@ -131,6 +131,34 @@
   cursor: pointer;
 }
 
+.fileDetails {
+  min-width: 0;
+  flex: 1;
+}
+
+.fileName {
+  display: flex;
+  white-space: pre;
+}
+
+.filePrefix,
+.fileDetails small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fileEnding {
+  display: flex;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  max-width: 65%;
+  overflow: hidden;
+}
+
+.fileDetails small {
+  white-space: nowrap;
+}
+
 .file[aria-pressed="true"] {
   background: var(--attachment-selected);
 }
