@@ -209,7 +209,22 @@
   gap: 0.25rem;
   padding: 0.125rem 0.5rem;
   border-bottom: 1px solid #e2e8e6;
-  color: #14675d;
+  color: #171717;
+}
+
+.historyAction {
+  display: inline-flex;
+  border-radius: 0.375rem;
+}
+
+.historyAction:is(:hover, :focus-within) {
+  background: #ededed;
+}
+
+.historyAction button:is(:hover, :focus-visible) {
+  background: transparent;
+  color: inherit;
+  outline-color: currentColor;
 }
 
 .previewBody {

@@ -14,6 +14,7 @@ import {
 } from 'react'
 import { Button } from '@/components/ui/button'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   AttachmentMismatch,
   assertSameAttachmentSession,
@@ -676,18 +677,31 @@ function DetailAttachmentPanel({
         </div>
       </header>
       {listing && listing.index.files.length > 0 && (
-        <Toolbar.Root aria-label="Attachment history" className={styles.historyToolbar}>
-          <Toolbar.Button asChild disabled={!back} onClick={() => navigate(back)}>
-            <Button variant="ghost" size="sm">
-              <ArrowLeft aria-hidden="true" /> Back
-            </Button>
-          </Toolbar.Button>
-          <Toolbar.Button asChild disabled={!forward} onClick={() => navigate(forward)}>
-            <Button variant="ghost" size="sm">
-              Forward <ArrowRight aria-hidden="true" />
-            </Button>
-          </Toolbar.Button>
-        </Toolbar.Root>
+        <TooltipProvider delayDuration={250}>
+          <Toolbar.Root aria-label="Attachment history" className={styles.historyToolbar}>
+            {(
+              [
+                ['Back', ArrowLeft, back],
+                ['Forward', ArrowRight, forward]
+              ] as const
+            ).map(([label, Icon, target]) => (
+              <Tooltip key={label}>
+                <TooltipTrigger asChild>
+                  <span className={styles.historyAction}>
+                    <Toolbar.Button asChild disabled={!target} onClick={() => navigate(target)}>
+                      <Button aria-label={label} variant="ghost" size="icon-sm">
+                        <Icon aria-hidden="true" />
+                      </Button>
+                    </Toolbar.Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={4}>
+                  {label}
+                </TooltipContent>
+              </Tooltip>
+            ))}
+          </Toolbar.Root>
+        </TooltipProvider>
       )}
       <div className={styles.previewBody}>{renderPreview()}</div>
     </section>

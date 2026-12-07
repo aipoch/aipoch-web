@@ -214,6 +214,9 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     const forward = toolbar.getByRole('button', { name: 'Forward', exact: true })
     await expect(back).toBeDisabled()
     await expect(forward).toBeDisabled()
+    await expect(toolbar).toHaveText('')
+    await expect(back.locator('svg')).toBeVisible()
+    await expect(forward.locator('svg')).toBeVisible()
     await capture(page, profile, '03-default-note', note)
 
     const textRow = file(fileName.text)
@@ -226,6 +229,13 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     await expect(note).toHaveCount(0)
     expect(await panel.evaluate((element, original) => element === original, panelNode)).toBe(true)
     await capture(page, profile, '04-selected-text', observation)
+    if (profile === 'desktop') {
+      await back.hover()
+      await expect(page.getByRole('tooltip', { name: 'Back' })).toBeVisible()
+      await expect(back).toHaveCSS('color', 'rgb(23, 23, 23)')
+      await expect(back.locator('..')).toHaveCSS('background-color', 'rgb(237, 237, 237)')
+      await capture(page, profile, '04-history-hover')
+    }
 
     await activate(file(fileName.note))
     await expect(note).toBeVisible()
@@ -243,6 +253,7 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
       await back.focus()
       await back.press('ArrowRight')
       await expect(forward).toBeFocused()
+      await expect(page.getByRole('tooltip', { name: 'Forward' })).toBeVisible()
       await forward.press('Enter')
     } else {
       await activate(forward)
