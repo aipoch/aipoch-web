@@ -282,6 +282,24 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     }
     await expect(note).toBeVisible()
     await capture(page, profile, '08-reopened', note)
+    if (profile === 'mobile') {
+      const handle = page.getByRole('separator', { name: 'Resize attachment list height' })
+      await handle.scrollIntoViewIfNeeded()
+      const grip = await bounds(handle)
+      const before = (await bounds(root)).height
+      const x = grip.x + grip.width / 2
+      const y = grip.y + grip.height / 2
+      const touch = await context.newCDPSession(page)
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x, y: y - 80 }]
+      })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await touch.detach()
+      await expect.poll(async () => (await bounds(root)).height).toBeCloseTo(before - 80, 0)
+      await capture(page, profile, '12-list-height', handle)
+    }
 
     await activate(
       page.getByRole('link', { name: /Use Cases/, exact: false }).filter({ hasText: '←' })
@@ -526,7 +544,25 @@ export async function verifyResizableCasePreview(web: string, api: string) {
         expect(Math.abs(box.y + box.height - viewportHeight)).toBeLessThanOrEqual(1)
       }
       await checkDock()
+      const heightHandle = page.getByRole('separator', { name: 'Resize attachment list height' })
+      const list = page.getByRole('region', { name: 'Session package attachments' })
+      const initial = await bounds(list)
+      const preview = await bounds(panel)
+      expect(initial.width / (initial.width + preview.width)).toBeCloseTo(0.6, 2)
       await capture(page, profile, '10-docked')
+      const grip = await bounds(heightHandle)
+      const gripX = grip.x + grip.width / 2
+      const gripY = grip.y + grip.height / 2
+      await page.mouse.move(gripX, gripY)
+      await page.mouse.down()
+      await page.mouse.move(gripX, gripY - 80, { steps: 8 })
+      await page.mouse.up()
+      await expect.poll(async () => (await bounds(list)).height).toBeCloseTo(initial.height - 80, 0)
+      expect((await bounds(panel)).width).toBeCloseTo(preview.width, 0)
+      await heightHandle.press('ArrowDown')
+      await expect.poll(async () => (await bounds(list)).height).toBeCloseTo(initial.height - 56, 0)
+      await checkDock()
+      await capture(page, profile, '12-list-height')
       const leftBox = await bounds(banner)
       await page.mouse.move(leftBox.x + 12, top + 12)
       await page.mouse.wheel(0, 100)
@@ -544,9 +580,9 @@ export async function verifyResizableCasePreview(web: string, api: string) {
       const x = divider.x + divider.width / 2
       await page.mouse.move(x, top + 150)
       await page.mouse.down()
-      await page.mouse.move(x + 140, top + 150, { steps: 12 })
+      await page.mouse.move(x + 90, top + 150, { steps: 12 })
       await page.mouse.up()
-      await expect.poll(async () => (await bounds(panel)).width).toBeLessThan(panelBox.width - 100)
+      await expect.poll(async () => (await bounds(panel)).width).toBeLessThan(panelBox.width - 65)
       await checkDock()
       await capture(page, profile, '11-resized')
       const resized = (await bounds(panel)).width
@@ -562,6 +598,7 @@ export async function verifyResizableCasePreview(web: string, api: string) {
       await expect(note).toBeVisible()
       await panel.getByRole('button', { name: 'Close attachment preview' }).click()
       await expect(handle).toHaveCount(0)
+      await expect(heightHandle).toHaveCount(0)
       await expect(banner).toBeFocused()
     },
     ['desktop']

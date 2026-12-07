@@ -33,6 +33,7 @@ import type { UseCasePackage } from '@/lib/use-case-types'
 import { formatByteSize } from './artifact-preview'
 import styles from './case-detail-attachments.module.css'
 import { extensionOf, type PreviewKind, previewKindFor } from './preview-kind'
+import { ResizableAttachmentList } from './resizable-attachment-list'
 
 const PreviewLoading = () => <p role="status">Loading preview…</p>
 
@@ -541,7 +542,7 @@ function DetailAttachmentPanel({
       </button>
       <div id={listId} hidden={!expanded}>
         {expanded && index ? (
-          <div className={styles.list}>
+          <ResizableAttachmentList>
             {note ? <ul className={styles.note}>{fileRow(note)}</ul> : null}
             {uncategorized?.length ? (
               <div className={styles.group}>
@@ -576,7 +577,7 @@ function DetailAttachmentPanel({
                 </div>
               ) : null
             })}
-          </div>
+          </ResizableAttachmentList>
         ) : null}
       </div>
     </section>
@@ -621,7 +622,7 @@ function DetailAttachmentPanel({
     <ResizablePanelGroup orientation="horizontal" style={{ height: 'auto', overflow: 'visible' }}>
       <ResizablePanel
         id="case-details"
-        defaultSize={split ? '40%' : '100%'}
+        defaultSize={split ? '60%' : '100%'}
         minSize="25%"
         style={{ overflow: 'visible' }}
       >
@@ -640,7 +641,7 @@ function DetailAttachmentPanel({
         <ResizablePanel
           id="case-preview"
           data-case-preview-column=""
-          defaultSize="60%"
+          defaultSize="40%"
           minSize="30%"
           style={{ overflow: 'visible' }}
         >
