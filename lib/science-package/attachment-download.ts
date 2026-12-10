@@ -2,10 +2,10 @@ import { waitForBrowserMock } from '../../mocks/ready'
 import type { UseCasePackage } from '../use-case-types'
 import {
   ATTACHMENT_FEATURE,
+  ATTACHMENT_SUBFEATURES,
   type AttachmentFile,
   type AttachmentIndex,
-  parseAttachmentIndex,
-  RESOURCE_FEATURE
+  parseAttachmentIndex
 } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
 import { readJsonStream } from './json-stream'
@@ -56,7 +56,7 @@ export async function checkAttachmentDiscovery(
   if (!Array.isArray(features) || features.some((feature) => typeof feature !== 'string'))
     throw new Error('Invalid extracted package features.')
   if (!features.includes(ATTACHMENT_FEATURE)) {
-    if (features.includes(RESOURCE_FEATURE))
+    if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature)))
       throw new Error('Invalid attachment feature declaration.')
     return null
   }

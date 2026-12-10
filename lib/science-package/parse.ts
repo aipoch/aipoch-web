@@ -14,8 +14,8 @@ import { type ArchiveEntry, readArchive, readJson } from './archive'
 import {
   ATTACHMENT_FEATURE,
   ATTACHMENT_INDEX,
-  parseAttachmentIndex,
-  RESOURCE_FEATURE
+  ATTACHMENT_SUBFEATURES,
+  parseAttachmentIndex
 } from './attachment-index'
 import { normalizeReviews, type ReviewRecords, reviewRecordsFrom } from './review-records'
 import { isReviewerCorrectionAttribution } from './reviewer'
@@ -152,7 +152,7 @@ const validateManifest = (manifest: Manifest) => {
         'log-evidence',
         'compute-log-evidence',
         ATTACHMENT_FEATURE,
-        RESOURCE_FEATURE
+        ...ATTACHMENT_SUBFEATURES
       ].includes(feature)
     )
       throw new Error(`Unsupported required feature: ${feature}`)
@@ -255,8 +255,8 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
       files[file.id] = entry.blob
     }
     attachments = { index, files }
-  } else if (features.includes(RESOURCE_FEATURE)) {
-    throw new Error('Invalid package attachment resource declaration.')
+  } else if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature))) {
+    throw new Error('Invalid package attachment feature declaration.')
   }
   for (const path of objects.keys()) {
     if (path !== 'manifest.json' && !inventoried.has(path))

@@ -677,3 +677,126 @@ export async function verifyResizableCasePreview(web: string, api: string) {
     ['desktop']
   )
 }
+
+export async function verifyNativeAttachmentJourney(
+  web: string,
+  api: string,
+  surface: 'detail' | 'replay',
+  source: 'extracted' | 'archive'
+) {
+  await withOfficialCases(web, api, async (context, profile) => {
+    const page = await context.newPage()
+    const detail = surface === 'detail'
+    const archive = source === 'archive'
+    const slug = 'native-4874'
+    const archiveName = `${slug}.science`
+    const base = `${api}/use-case-manifest/${slug}/`
+    const url = `${web}${galleryPath}/${slug}${detail ? '' : '/replay'}`
+    const csv = '测量 #1 50%.csv'
+    const activate = (locator: Locator) => (profile === 'mobile' ? locator.tap() : locator.click())
+    const requests: string[] = []
+    context.on('request', (request) => {
+      if (!request.serviceWorker() && request.url().startsWith(base))
+        requests.push(request.url().slice(base.length))
+    })
+    const attachmentRequests = () => requests.filter((path) => path.startsWith('attachment/'))
+    const packageCount = await packagesServed(api)
+    if (archive) {
+      // Detail retains a manual check when discovery is missing. Replay falls back
+      // when its extracted session is unavailable.
+      const unavailable = detail ? 'extracted/manifest.json' : 'extracted/session.json'
+      await context.route(base + unavailable, (route) =>
+        route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
+      )
+    }
+    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    const consent = page.getByRole('button', { name: 'Reject non-essential' })
+    if (await consent.isVisible()) await activate(consent)
+
+    const banner = page.getByRole('button', {
+      name: detail ? 'Session package attachments' : 'Attachments',
+      exact: true
+    })
+    await expect(banner).toBeVisible()
+    expect(attachmentRequests()).toEqual([])
+    expect(await packagesServed(api)).toBe(packageCount + Number(!detail && archive))
+    await activate(banner)
+    if (detail && archive) {
+      const fallback = page.getByRole('button', { name: 'Check the full package' })
+      await expect(fallback).toBeVisible()
+      expect(await packagesServed(api)).toBe(packageCount)
+      await activate(fallback)
+    }
+
+    const note = page.getByRole('heading', { name: 'Native package introduction', exact: true })
+    if (!detail)
+      await activate(page.getByRole('button', { name: 'Preview introduction.md', exact: true }))
+    await expect(note).toBeVisible()
+    for (const name of ['Fieldwork / Measurements', 'Laboratory / Measurements']) {
+      await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+    }
+    for (const [kind, name] of [
+      ['Skill', 'native-skill.zip'],
+      ['Connector', 'native-connector.json'],
+      ['Specialist', 'native-specialist.zip']
+    ]) {
+      const heading = detail ? `${kind}s` : kind
+      const group = page.getByRole('heading', { name: heading, exact: true }).locator('..')
+      await expect(group.getByRole('listitem').filter({ hasText: name })).toBeVisible()
+    }
+    const reference = page.getByRole('listitem').filter({ hasText: 'Native catalog reference' })
+    await expect(reference).toContainText('Reference only')
+    await expect(reference.locator('a, button')).toHaveCount(0)
+    await expect(
+      page.getByText('Catalog reference in note (Reference only)', { exact: true })
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: /Catalog reference in note/ })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /Catalog reference in note/ })).toHaveCount(0)
+    expect(attachmentRequests()).toEqual(
+      archive ? [] : ['attachment/attachment.json', 'attachment/introduction.md']
+    )
+
+    const resource = page.getByRole('button', { name: 'Native connector data', exact: true })
+    if (detail) {
+      await activate(resource)
+      await expect(
+        page.getByText('This file cannot be previewed here. Download it to view it.')
+      ).toBeVisible()
+    }
+    const [saved] = await Promise.all([
+      page.waitForEvent('download'),
+      activate(
+        detail ? page.getByRole('link', { name: 'Download native-connector.json' }) : resource
+      )
+    ])
+    expect(saved.suggestedFilename()).toBe('native-connector.json')
+    expect(await Bun.file(await saved.path()).json()).toEqual({
+      id: 'native-connector',
+      description: 'Reference station connector'
+    })
+    await saved.delete()
+
+    if (detail) await activate(page.getByRole('button', { name: 'Back', exact: true }))
+    await activate(page.getByRole('button', { name: 'Native measurements', exact: true }))
+    if (detail) {
+      await expect(page.getByRole('row', { name: 'Field-A 42' })).toBeVisible()
+    } else {
+      const panel = page.getByRole('region', { name: 'Research package attachments' })
+      await expect(panel.locator('pre')).toContainText('Field-A,42')
+    }
+
+    expect([...new Set(attachmentRequests())]).toEqual(
+      archive
+        ? []
+        : [
+            'attachment/attachment.json',
+            'attachment/introduction.md',
+            'attachment/native-connector.json',
+            `attachment/${encodeURIComponent(csv)}`
+          ]
+    )
+    expect(requests.filter((path) => path === archiveName)).toHaveLength(Number(archive))
+    expect(await packagesServed(api)).toBe(packageCount + Number(archive))
+    await expect(page).toHaveURL(url)
+  })
+}

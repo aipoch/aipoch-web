@@ -34,6 +34,7 @@ import type {
 } from '@/lib/science-package/attachment-index'
 import type { UseCasePackage } from '@/lib/use-case-types'
 import { formatByteSize } from './artifact-preview'
+import { attachmentFolderLabel, attachmentNote } from './attachment-presentation'
 import styles from './case-detail-attachments.module.css'
 import { extensionOf, type PreviewKind, previewKindFor } from './preview-kind'
 import { ResizableAttachmentList } from './resizable-attachment-list'
@@ -99,8 +100,7 @@ function previewFor(file: AttachmentFile): AttachmentPreview | undefined {
 }
 
 const defaultFile = (index: AttachmentIndex) =>
-  index.files.find((file) => file.name === 'attachment.md') ??
-  index.files.find((file) => previewFor(file))
+  attachmentNote(index) ?? index.files.find((file) => previewFor(file))
 
 const graphemes =
   typeof Intl.Segmenter === 'function'
@@ -576,10 +576,10 @@ function DetailAttachmentPanel({
   }
 
   const index = listing?.index
+  const note = index && attachmentNote(index)
   const uncategorized = index?.files.filter(
-    ({ name, categoryId, resource }) => name !== 'attachment.md' && categoryId === null && !resource
+    (file) => file.id !== note?.id && file.categoryId === null && !file.resource
   )
-  const note = index?.files.find(({ name }) => name === 'attachment.md')
 
   const banner = (discovery || expanded) && (
     <section
@@ -624,7 +624,7 @@ function DetailAttachmentPanel({
               const files = index.files.filter(({ categoryId }) => category.id === categoryId)
               return files.length ? (
                 <div className={styles.group} key={category.id}>
-                  <h3>{category.name}</h3>
+                  <h3>{attachmentFolderLabel(index.categories, category)}</h3>
                   <ul>{files.map(fileRow)}</ul>
                 </div>
               ) : null

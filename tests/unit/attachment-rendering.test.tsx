@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { AttachmentMarkdown } from '@/app/(commonLayout)/open-science/use-cases/_components/attachment-markdown'
+import {
+  attachmentFolderLabel,
+  attachmentNote
+} from '@/app/(commonLayout)/open-science/use-cases/_components/attachment-presentation'
 import { buildCsvPreviewModel } from '@/app/(commonLayout)/open-science/use-cases/_components/file-preview'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
 
@@ -45,6 +49,53 @@ test('a standalone image opens the indexed file while unsupported targets remain
   expect(html).toContain('>Plot</button>')
   expect(html).not.toContain('<a ')
   expect(html).not.toContain('<img ')
+})
+
+test('identifies the current and legacy notes without hiding a regular file with the old name', () => {
+  const oldNote = file('attachment.md')
+  const newNote = file('introduction.md')
+  expect(attachmentNote({ ...index, files: [oldNote, newNote] })).toBe(newNote)
+  expect(attachmentNote({ ...index, files: [oldNote] })).toBe(oldNote)
+  expect(
+    attachmentNote({ ...index, files: [{ ...oldNote, categoryId: 'cat_child' }] })
+  ).toBeUndefined()
+})
+
+test('distinguishes identically named folders even when parents follow children in the index', () => {
+  const categories = [
+    { id: 'cat_leftData', name: 'Data', parentId: 'cat_left', createdAt: '2026-12-10T00:00:00Z' },
+    { id: 'cat_rightData', name: 'Data', parentId: 'cat_right', createdAt: '2026-12-10T00:00:00Z' },
+    { id: 'cat_left', name: 'North', createdAt: '2026-12-10T00:00:00Z' },
+    { id: 'cat_right', name: 'South', createdAt: '2026-12-10T00:00:00Z' }
+  ]
+  expect(attachmentFolderLabel(categories, categories[0])).toBe('North / Data')
+  expect(attachmentFolderLabel(categories, categories[1])).toBe('South / Data')
+})
+
+test('resolves native note destinations by filename or exact resource identity', () => {
+  const resource = { kind: 'skill' as const, id: 'publisher/skill #1%', name: 'Skill' }
+  const data = file('café #1%.csv')
+  const connector = { kind: 'connector' as const, id: resource.id, name: 'Connector' }
+  const fixture = {
+    ...index,
+    files: [data, file('icon.png'), { ...file('skill.zip'), resource }],
+    resourceReferences: [connector]
+  }
+  const id = encodeURIComponent(resource.id)
+  const text = [
+    '[Data](./cafe%CC%81%20%231%25.csv)',
+    `[Skill](./.resources/skill/${id})`,
+    `[![Connector](icon.png)](./.resources/connector/${id})`,
+    `[Unknown](./.resources/specialist/${id})`
+  ].join('\n\n')
+  const html = renderToStaticMarkup(
+    <AttachmentMarkdown index={fixture} text={text} onFile={() => {}} />
+  )
+  expect(html.match(/<button\b/g)).toHaveLength(2)
+  expect(html).toContain('>Data</button>')
+  expect(html).toContain('>Skill</button>')
+  expect(html).toContain('Reference only')
+  expect(html).not.toContain('href=')
 })
 
 test('CSV retains only preview rows and counts the widest row across a million short rows', () => {

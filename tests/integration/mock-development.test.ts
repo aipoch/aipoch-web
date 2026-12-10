@@ -7,6 +7,7 @@ import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
 import {
   verifyCaseDetailAttachmentJourney,
   verifyCaseDetailAttachmentRecovery,
+  verifyNativeAttachmentJourney,
   verifyResizableCasePreview
 } from './use-case-detail-attachments-browser'
 import { verifyImportPreparation } from './use-case-import-browser'
@@ -683,10 +684,10 @@ describe('mock development end to end', () => {
       const sitemap = (await (await fetch(`${web}/sitemap.xml`)).text()).replace(/>\s+</g, '><')
       for (const item of manifestSample) {
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-07T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-10T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-06T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-10T00:00:00.000Z</lastmod>`
         )
         const detailHtml = await (await fetch(`${web}/open-science/use-cases/${item.name}`)).text()
         expect(detailHtml).toContain(`href="/open-science/use-cases/${item.name}/replay"`)
@@ -810,6 +811,14 @@ describe('mock development end to end', () => {
   test('case detail attachments cancel, retry, reject corrupt bytes and support older packages', async () => {
     await verifyCaseDetailAttachmentRecovery(web, api)
   }, 120000)
+
+  for (const surface of ['detail', 'replay'] as const) {
+    for (const source of ['extracted', 'archive'] as const) {
+      test(`native #4874 attachments render on ${surface} through the ${source} path`, async () => {
+        await verifyNativeAttachmentJourney(web, api, surface, source)
+      }, 120000)
+    }
+  }
 
   test('case detail selects the first previewable file without a note and leaves references inert', async () => {
     const setMode = (mode: string) =>

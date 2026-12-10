@@ -1,6 +1,14 @@
 export const ATTACHMENT_INDEX = 'attachment/attachment.json'
 export const ATTACHMENT_FEATURE = 'attachment'
-export const RESOURCE_FEATURE = 'attachment-resources-v1'
+const RESOURCE_FEATURE = 'attachment-resources-v1'
+const FOLDER_FEATURE = 'attachment-folders-v1'
+const CAPACITY_FEATURE = 'attachment-capacity-v1'
+export const ATTACHMENT_SUBFEATURES = [RESOURCE_FEATURE, FOLDER_FEATURE, CAPACITY_FEATURE]
+
+const RESOURCE_LIMIT = 50
+const LEGACY_FILE_LIMIT = 50
+const FILE_LIMIT = 100
+const MAX_FOLDER_LEVELS = 4
 
 interface AttachmentResource {
   kind: 'skill' | 'connector' | 'specialist'
@@ -17,6 +25,7 @@ export interface AttachmentFile {
   sha256: string
   mimeType: string
   resource?: AttachmentResource
+  resourceContentSha256?: string
   wholeSpecialistPackage?: true
   addedAt: string
   updatedAt?: string
@@ -27,7 +36,7 @@ export interface AttachmentIndex {
   projectId: string
   sessionId: string
   revision: number
-  categories: { id: string; name: string; createdAt: string }[]
+  categories: { id: string; name: string; createdAt: string; parentId?: string }[]
   files: AttachmentFile[]
   resourceReferences?: AttachmentResource[]
 }
@@ -40,7 +49,6 @@ const keyFor = (name: string) => name.normalize('NFC').toLowerCase()
 export const isAttachmentName = (value: unknown): value is string => {
   if (typeof value !== 'string') return false
   const name = value.normalize('NFC')
-  const key = name.toLowerCase()
   return (
     !!name &&
     name.isWellFormed() &&
@@ -49,8 +57,7 @@ export const isAttachmentName = (value: unknown): value is string => {
     !/[<>:"/\\|?*\p{Cc}]/u.test(name) &&
     !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name) &&
     new TextEncoder().encode(name).length <= 255 &&
-    key !== 'attachment.json' &&
-    (key !== 'attachment.md' || name === 'attachment.md')
+    name.toLowerCase() !== 'attachment.json'
   )
 }
 
@@ -61,6 +68,7 @@ const timestamp = (value: unknown) =>
   Number.isFinite(Date.parse(value))
 const categoryId = (value: unknown) => string(value) && /^cat_[a-zA-Z0-9-]+$/.test(value)
 const unique = (values: string[]) => new Set(values).size === values.length
+const digest = (value: unknown) => string(value) && /^[a-f0-9]{64}$/.test(value)
 const resource = (value: AttachmentResource) =>
   !!value &&
   typeof value === 'object' &&
@@ -70,6 +78,27 @@ const resource = (value: AttachmentResource) =>
   value.id.length <= 512 &&
   string(value.name) &&
   value.name.length <= 512
+
+const validFolders = (categories: AttachmentIndex['categories']) => {
+  const byId = new Map(categories.map((category) => [category.id, category]))
+  return (
+    byId.size === categories.length &&
+    unique(categories.map(({ name, parentId }) => JSON.stringify([parentId, keyFor(name)]))) &&
+    categories.every((category) => {
+      let folder = category
+      for (let level = 0; level < MAX_FOLDER_LEVELS; level++) {
+        if (folder.parentId === undefined) return true
+        const parent = byId.get(folder.parentId)
+        if (!parent) return false
+        folder = parent
+      }
+      return false
+    })
+  )
+}
+
+const isRootNote = (file: AttachmentFile, name: string) =>
+  file.name === name && file.categoryId === null && file.resource === undefined
 
 /** The desktop v1 index is independent of the main package inventory. */
 export const parseAttachmentIndex = (value: unknown, features: readonly string[]) => {
@@ -84,9 +113,10 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     !Array.isArray(index.categories) ||
     index.categories.length > 50 ||
     !Array.isArray(index.files) ||
-    index.files.length > 100 ||
+    index.files.length > FILE_LIMIT + RESOURCE_LIMIT ||
     (index.resourceReferences !== undefined &&
-      (!Array.isArray(index.resourceReferences) || index.resourceReferences.length > 50))
+      (!Array.isArray(index.resourceReferences) ||
+        index.resourceReferences.length > RESOURCE_LIMIT))
   )
     throw new Error('Invalid attachment index.')
 
@@ -94,7 +124,6 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
   const categories = new Set(index.categories.map((category) => category?.id))
   if (
     (!index.files.length && !references.length) ||
-    categories.size !== index.categories.length ||
     !index.categories.every(
       (category) =>
         category &&
@@ -103,9 +132,10 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
         category.name === category.name.trim() &&
         [...category.name].length <= 64 &&
         !/\p{Cc}/u.test(category.name) &&
+        (category.parentId === undefined || categoryId(category.parentId)) &&
         timestamp(category.createdAt)
     ) ||
-    !unique(index.categories.map(({ name }) => keyFor(name))) ||
+    !validFolders(index.categories) ||
     !references.every(resource) ||
     !index.files.every(
       (file) =>
@@ -118,14 +148,12 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
         Number.isSafeInteger(file.size) &&
         file.size >= 0 &&
         file.size <= 10 * 1024 ** 3 &&
-        string(file.sha256) &&
-        /^[a-f0-9]{64}$/.test(file.sha256) &&
+        digest(file.sha256) &&
+        (file.resourceContentSha256 === undefined || digest(file.resourceContentSha256)) &&
         timestamp(file.addedAt) &&
         (file.updatedAt === undefined || timestamp(file.updatedAt)) &&
-        (file.categoryId === null ||
-          (file.name !== 'attachment.md' && categories.has(file.categoryId))) &&
-        (file.resource === undefined ||
-          (resource(file.resource) && file.name !== 'attachment.md' && file.categoryId === null)) &&
+        (file.categoryId === null || categories.has(file.categoryId)) &&
+        (file.resource === undefined || (resource(file.resource) && file.categoryId === null)) &&
         (file.wholeSpecialistPackage === undefined ||
           (file.wholeSpecialistPackage === true && file.resource?.kind === 'specialist'))
     ) ||
@@ -135,12 +163,28 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     throw new Error('Invalid attachment index entries.')
 
   const resources = index.files.flatMap(({ resource }) => (resource ? [resource] : []))
+  const ordinaryFiles = index.files.length - resources.length
+  const hasFolders = index.categories.some(({ parentId }) => parentId !== undefined)
+  const hasExtendedCapacity = ordinaryFiles > LEGACY_FILE_LIMIT
   if (
-    resources.length > 50 ||
-    index.files.length - resources.length > 50 ||
+    resources.length > RESOURCE_LIMIT ||
+    ordinaryFiles > FILE_LIMIT ||
     !unique([...resources, ...references].map(({ kind, id }) => `${kind}:${id}`)) ||
     Boolean(resources.length || references.length) !== features.includes(RESOURCE_FEATURE)
   )
     throw new Error('Invalid attachment resource declaration.')
+  if (hasFolders !== features.includes(FOLDER_FEATURE))
+    throw new Error('Invalid attachment folder declaration.')
+  if (hasExtendedCapacity !== features.includes(CAPACITY_FEATURE))
+    throw new Error('Invalid attachment capacity declaration.')
+
+  // Previously published packages used this note and may have decomposed object keys.
+  if (!index.files.some((file) => isRootNote(file, 'attachment.md'))) {
+    const note = index.files.find(({ name }) => keyFor(name) === 'introduction.md')
+    if (note && !isRootNote(note, 'introduction.md'))
+      throw new Error('Invalid attachment index note.')
+    if (index.files.some(({ name }) => name !== name.normalize('NFC')))
+      throw new Error('Invalid attachment index filename normalization.')
+  }
   return index
 }

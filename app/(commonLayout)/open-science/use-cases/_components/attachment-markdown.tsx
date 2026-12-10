@@ -30,9 +30,26 @@ export function AttachmentMarkdown({
       }
       return {}
     }
+    if (!href || /[?#\\]/u.test(href)) return {}
+    const segments = href.replace(/^\.\//, '').split('/')
     try {
-      const name = decodeURIComponent(href ?? '').replace(/^\.\//, '')
-      return { file: index.files.find((file) => file.name === name) }
+      if (segments.length === 1) {
+        const name = decodeURIComponent(segments[0]).normalize('NFC')
+        return { file: index.files.find((file) => file.name.normalize('NFC') === name) }
+      }
+      if (segments.length === 3 && segments[0] === '.resources') {
+        const [, kind, encodedId] = segments
+        const id = decodeURIComponent(encodedId)
+        const file = index.files.find(
+          ({ resource }) => resource?.kind === kind && resource.id === id
+        )
+        if (file) return { file }
+        const reference = index.resourceReferences?.find(
+          (ref) => ref.kind === kind && ref.id === id
+        )
+        return { reference }
+      }
+      return {}
     } catch {
       return {}
     }
@@ -44,6 +61,13 @@ export function AttachmentMarkdown({
         <a href={target.url} target="_blank" rel="noreferrer">
           <InsideLink.Provider value>{children}</InsideLink.Provider>
         </a>
+      )
+    if (target.reference)
+      return (
+        <span>
+          <InsideLink.Provider value>{children}</InsideLink.Provider>{' '}
+          <small>(Reference only)</small>
+        </span>
       )
     const file = target.file
     return file ? (
@@ -65,7 +89,7 @@ export function AttachmentMarkdown({
         remarkPlugins={[remarkGfm]}
         urlTransform={(href) => {
           const target = resolve(href)
-          return target.url || target.file ? href : ''
+          return target.url || target.file || target.reference ? href : ''
         }}
         components={{
           a: ({ href, children }) => link(href, children),

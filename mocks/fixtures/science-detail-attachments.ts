@@ -1,7 +1,7 @@
 import {
   ATTACHMENT_FEATURE,
   ATTACHMENT_INDEX,
-  parseAttachmentIndex
+  type AttachmentIndex
 } from '../../lib/science-package/attachment-index'
 import type { UseCaseManifestItem } from '../../lib/use-case-types'
 import { readScienceFixture } from './science-attachments'
@@ -18,7 +18,9 @@ const sources = [
     introduction:
       'Daily rainfall and river discharge measurements from three river monitoring stations.\n'
   },
-  { name: 'legacy', title: 'Legacy research' }
+  { name: 'legacy', title: 'Legacy research' },
+  // Written and round-tripped by Open Science 646d6a99c (PR #4874).
+  { name: 'native-4874', title: 'Native attachment acceptance' }
 ] as const
 
 async function readDetailCase(source: (typeof sources)[number]) {
@@ -66,7 +68,8 @@ async function readDetailCase(source: (typeof sources)[number]) {
   const { requiredFeatures = [] } = JSON.parse(requireFile('manifest.json').toString('utf8'))
   if (requiredFeatures.includes(ATTACHMENT_FEATURE)) {
     const bytes = requireFile(ATTACHMENT_INDEX)
-    const index = parseAttachmentIndex(JSON.parse(bytes.toString('utf8')), requiredFeatures)
+    // Serve the fixture bytes unchanged so Chromium exercises the client parser.
+    const index: AttachmentIndex = JSON.parse(bytes.toString('utf8'))
     assets.set(ATTACHMENT_INDEX, { bytes, type: 'application/json' })
     for (const file of index.files) {
       const path = `attachment/${file.name}`

@@ -18,6 +18,7 @@ import type {
 } from '@/lib/science-package/attachment-index'
 import { formatByteSize } from './artifact-preview'
 import { AttachmentMarkdown } from './attachment-markdown'
+import { attachmentFolderLabel } from './attachment-presentation'
 import { downloadFileBlob } from './file-download-link'
 
 type ArchiveSource = Extract<AttachmentSource, { index: AttachmentIndex }>
@@ -199,7 +200,9 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
               </ul>
               {index.categories.map((category) => (
                 <div key={category.id} className="mt-3">
-                  <h3 className="font-semibold">{category.name}</h3>
+                  <h3 className="font-semibold">
+                    {attachmentFolderLabel(index.categories, category)}
+                  </h3>
                   <ul className="divide-y divide-[#edede8]">
                     {index.files
                       .filter(({ categoryId }) => categoryId === category.id)
