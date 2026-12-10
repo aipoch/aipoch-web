@@ -383,9 +383,14 @@ describe('use-case manifest cache', () => {
     expect(await returningRead).toBe(firstEntries)
     expect(tasks).toHaveLength(0)
 
-    await first.read(schedule)
-    await other.read(schedule)
     const whileQueued = createUseCaseManifestCache(sourceA)
+    let readDuringRegistration: ReturnType<typeof first.read> | undefined
+    await first.read((task) => {
+      readDuringRegistration = whileQueued.read(schedule)
+      schedule(task)
+    })
+    expect(await readDuringRegistration).toBe(firstEntries)
+    await other.read(schedule)
     expect(await whileQueued.read(schedule)).toBe(firstEntries)
     expect(tasks).toHaveLength(2)
     const runningA = tasks[0]()
@@ -397,6 +402,50 @@ describe('use-case manifest cache', () => {
     await runningA
     expect(await whileQueued.read(schedule)).toEqual([])
     expect(otherEntries).toHaveLength(15)
+    expect(tasks).toHaveLength(3)
+    await tasks[2]()
+  })
+
+  test('replaces an abandoned refresh while preserving ownership of the replacement', async () => {
+    const clock = spyOn(performance, 'now').mockReturnValue(0)
+    const next = deferred()
+    const fetcher = mock()
+      .mockResolvedValueOnce(body('"v1"'))
+      .mockImplementationOnce(() => next.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    globalThis.fetch = fetcher as unknown as typeof fetch
+    const source = `${url}?abandoned-refresh`
+    const first = createUseCaseManifestCache(source)
+    const tasks: Array<() => Promise<void>> = []
+    const schedule = (task: () => Promise<void>) => tasks.push(task)
+    const original = await first.read(schedule)
+    expect(await first.read(schedule)).toBe(original)
+
+    const replacement = createUseCaseManifestCache(source)
+    clock.mockReturnValue(29_999)
+    expect(await replacement.read(schedule)).toBe(original)
+    expect(tasks).toHaveLength(1)
+
+    clock.mockReturnValue(30_000)
+    expect(await replacement.read(schedule)).toBe(original)
+    expect(tasks).toHaveLength(2)
+    const stale = tasks[0]()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await stale
+    expect(await first.read(schedule)).toBe(original)
+    expect(tasks).toHaveLength(2)
+
+    const refresh = tasks[1]()
+    clock.mockReturnValue(90_000)
+    expect(await createUseCaseManifestCache(source).read(schedule)).toBe(original)
+    expect(tasks).toHaveLength(2)
+    await tasks[1]()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(fetcher.mock.calls[1][1].headers['If-None-Match']).toBe('"v1"')
+
+    next.resolve(body('"v2"', []))
+    await refresh
+    expect(await first.read(schedule)).toEqual([])
     expect(tasks).toHaveLength(3)
     await tasks[2]()
   })

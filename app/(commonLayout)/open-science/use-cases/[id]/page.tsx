@@ -6,6 +6,7 @@ import { MarkdownRenderer } from '@/components/markdown'
 import { SITE_DOMAIN } from '@/lib/config'
 import { createPageMetadata } from '@/lib/page-metadata'
 import { selectRelatedUseCases } from '@/lib/related-use-cases'
+import { guidedLabRevision } from '@/lib/use-case-lab-url'
 import type { UseCaseIndexEntry } from '@/lib/use-case-types'
 import { fetchUseCaseAssetText } from '@/service/open-science-use-case-assets'
 import { fetchUseCaseDetail, fetchUseCaseList } from '@/service/open-science-use-cases.server'
@@ -62,13 +63,36 @@ const renderCaseMarkdown = async (content: string, introduction: boolean) => {
 
 type PageProps = {
   params: Promise<{ id: string }>
+  searchParams?: Promise<{ labRevision?: string | string[] }>
 }
 
 export const dynamic = 'force-dynamic'
 
-export const generateMetadata = async ({ params }: PageProps): Promise<Metadata> => {
-  const { id } = await params
-  const useCase = await fetchUseCaseDetail(id)
+// Both metadata and the page must check the launch revision before loading any Lab assets.
+async function readPageDetail({ params, searchParams }: PageProps) {
+  const [{ id }, query] = await Promise.all([params, searchParams])
+  if (query?.labRevision !== undefined) {
+    const entry = (await fetchUseCaseList())?.find((item) => item.slug === id)
+    if (
+      entry &&
+      (!entry.labManifestUrl || guidedLabRevision(entry.labManifestUrl) !== query.labRevision)
+    ) {
+      return { id, updated: true as const }
+    }
+  }
+  return { id, updated: false as const, useCase: await fetchUseCaseDetail(id) }
+}
+
+export const generateMetadata = async (props: PageProps): Promise<Metadata> => {
+  const detail = await readPageDetail(props)
+  if (detail.updated)
+    return {
+      robots: { index: false },
+      alternates: {
+        canonical: `${SITE_DOMAIN}/open-science/use-cases/${encodeURIComponent(detail.id)}`
+      }
+    }
+  const { useCase } = detail
   if (!useCase) return {}
   const title = `${useCase.title} | Open-Science Use Cases`
   // Social share cards need an absolute image URL; relative mock paths only
@@ -132,11 +156,26 @@ const RelatedCard = ({ useCase }: { useCase: UseCaseIndexEntry }) => {
   )
 }
 
-export default async function OpenScienceUseCaseIntroPage({ params }: PageProps) {
-  const { id } = await params
+export default async function OpenScienceUseCaseIntroPage(props: PageProps) {
   // The detail payload is its own tier, split from the session package at
   // publish time; the session package is only fetched by the replay page.
-  const [useCase, index] = await Promise.all([fetchUseCaseDetail(id), fetchUseCaseList()])
+  const [detail, index] = await Promise.all([readPageDetail(props), fetchUseCaseList()])
+  const { id } = detail
+  if (detail.updated) {
+    return (
+      <main className={`${shellClass} py-12`}>
+        <h1 className={headingClass}>This Lab has been updated.</h1>
+        <Link
+          href={`/open-science/use-cases/${encodeURIComponent(id)}`}
+          prefetch={false}
+          className="underline"
+        >
+          Open the case details
+        </Link>
+      </main>
+    )
+  }
+  const { useCase } = detail
   if (!useCase) notFound()
 
   if (useCase.lab && useCase.package) {

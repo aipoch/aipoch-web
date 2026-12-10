@@ -3,8 +3,13 @@ import { parseUseCaseVideo } from './use-case-video'
 
 type ScheduleAfterResponse = (task: () => Promise<void>) => unknown
 type Snapshot = { entries: UseCaseManifestEntry[]; etag: string | null }
-type ManifestState = { snapshot?: Snapshot; initialLoad?: Promise<Snapshot> }
+type ManifestState = {
+  snapshot?: Snapshot
+  initialLoad?: Promise<Snapshot>
+  queuedRefresh?: { expiresAt: number }
+}
 const LOG_PREFIX = '[use-case-manifest]'
+const QUEUED_REFRESH_MAX_AGE_MS = 30_000
 
 // Route bundles and replacement readers can share the same active source.
 const runtime = globalThis as typeof globalThis & {
@@ -225,7 +230,7 @@ const errorSummary = (error: unknown) => {
   return { errorType, ...(code ? { errorCode: code } : {}) }
 }
 
-/** One cache per manifest source in a server runtime; no TTL or eviction timer. */
+/** One cache per manifest source in a server runtime; snapshots have no TTL or eviction timer. */
 export const createUseCaseManifestCache = (url: string) => {
   const source = httpUrl(url).href
   runtime.__aipochActiveUseCaseManifests ??= new Map()
@@ -363,15 +368,19 @@ export const createUseCaseManifestCache = (url: string) => {
       'cache.hit',
       JSON.stringify({ cacheStatus: 'hit', ...snapshotSummary(current) })
     )
-    if (active) return current.entries
+    const now = performance.now()
+    const pending = cache.queuedRefresh
+    // A later read can replace an abandoned callback. Active downloads still own the source.
+    if (active && (!pending || pending.expiresAt > now)) return current.entries
 
-    // Reserve the source through the entire after callback, including the queue wait.
+    // Reserve the source before registration so concurrent readers share the queued refresh.
+    const queued = { expiresAt: now + QUEUED_REFRESH_MAX_AGE_MS }
+    cache.queuedRefresh = queued
     activeSources.set(source, cache)
-    let queued = true
     try {
       schedule(async () => {
-        if (!queued) return
-        queued = false
+        if (cache.queuedRefresh !== queued) return
+        cache.queuedRefresh = undefined
         try {
           await download(cache)
         } catch {
@@ -381,8 +390,8 @@ export const createUseCaseManifestCache = (url: string) => {
         }
       })
     } catch (error) {
-      if (queued) {
-        queued = false
+      if (cache.queuedRefresh === queued) {
+        cache.queuedRefresh = undefined
         activeSources.delete(source)
       }
       throw error

@@ -155,7 +155,7 @@ const GalleryCard = ({
           />
         ) : null}
         {imageState !== 'loaded' ? <CoverPlaceholder loading={imageState === 'loading'} /> : null}
-        {useCase.labRecording || useCase.video ? (
+        {(useCase.labRecording || useCase.video) && !labMedia?.outdated ? (
           <>
             {!active && <VideoPlayIndicator />}
             {active ? (

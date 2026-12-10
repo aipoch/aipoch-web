@@ -154,7 +154,10 @@ test('server-renders the carousel from the catalog with covers and a slot for mi
     'https://assets.example/labs/manifest.json'
   )
   result = [
-    { ...entries[0], labManifestUrl: 'https://assets.example/labs/first/lab.json' },
+    {
+      ...entries[0],
+      labManifestUrl: `https://assets.example/labs/first/experience/${'b'.repeat(40)}/lab.json`
+    },
     entries[1],
     uncovered
   ]
@@ -163,8 +166,12 @@ test('server-renders the carousel from the catalog with covers and a slot for mi
   expect(fetchGuidedLab).not.toHaveBeenCalled()
   expect(carousel).toContain('/case-1.png')
   expect(carousel).not.toContain('/original-opening.png')
-  expect(carousel).toContain('href="/open-science/use-cases/research-1/open-lab"')
-  expect(carousel).toContain('href="/open-science/use-cases/no-cover/open-lab"')
+  expect(carousel).toContain(
+    `href="/open-science/use-cases/research-1/open-lab?revision=${'b'.repeat(40)}"`
+  )
+  expect(carousel).toContain(
+    `href="/open-science/use-cases/no-cover/open-lab?revision=${'a'.repeat(40)}"`
+  )
   expect(carousel).toContain('aria-label="Select No cover lab"')
   expect(
     carousel.match(/<a[^>]*aria-label="Select No cover lab"[^>]*>[\s\S]*?<\/a>/)?.[0]

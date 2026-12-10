@@ -2,6 +2,7 @@ import 'server-only'
 import { after } from 'next/server'
 import { cache } from 'react'
 import { API_URL, STATIC_ASSETS_ORIGIN } from '@/lib/config'
+import { guidedLabRevision } from '@/lib/use-case-lab-url'
 import {
   createUseCaseManifestCache,
   guidedLabEntryUrl,
@@ -11,6 +12,17 @@ import type { GuidedLab, UseCaseDetail, UseCaseIndexEntry } from '@/lib/use-case
 
 // Manifest-relative resources share the configured public static asset origin.
 const USE_CASE_MANIFEST_URL = `${STATIC_ASSETS_ORIGIN.replace(/\/+$/, '')}/open-science/usecases/manifest.json`
+const LAB_PROBE_LIMIT = 128
+const LAB_PROBE_TTL_MS = 60_000
+const LAB_PROBE_RETRY_MS = 5_000
+
+type LabProbeCache = {
+  pending: Map<string, Promise<boolean>>
+  completed: Map<string, { standalone: boolean; expiresAt: number }>
+}
+type LabPublication =
+  | { status: 200; descriptorUrl: string; revision: string }
+  | { status: 400 | 404 | 409 | 503 }
 
 const manifestSource = (): string => {
   if (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_API_MOCKING === 'enabled') {
@@ -25,6 +37,7 @@ const runtime = globalThis as typeof globalThis & {
     url: string
     reader: ReturnType<typeof createUseCaseManifestCache>
   }
+  __aipochGuidedLabProbes?: LabProbeCache
 }
 
 // React cache pins a single snapshot across metadata, details, and related cards
@@ -49,8 +62,26 @@ export const fetchUseCaseList = async (): Promise<UseCaseIndexEntry[] | null> =>
   }
 }
 
-export const fetchUseCaseLabManifestUrl = async (slug: string) =>
-  (await fetchUseCaseList())?.find((entry) => entry.slug === slug)?.labManifestUrl
+export const fetchUseCaseLabPublication = async (
+  slug: string,
+  searchParams: URLSearchParams
+): Promise<LabPublication> => {
+  const [requestedRevision, duplicate] = searchParams.getAll('revision')
+  if (
+    duplicate !== undefined ||
+    (requestedRevision !== undefined && !/^[0-9a-f]{40}$/.test(requestedRevision))
+  ) {
+    return { status: 400 }
+  }
+
+  const entries = await fetchUseCaseList()
+  if (!entries) return { status: 503 }
+  const descriptorUrl = entries.find((entry) => entry.slug === slug)?.labManifestUrl
+  if (!descriptorUrl) return { status: 404 }
+  const revision = guidedLabRevision(descriptorUrl)
+  if (requestedRevision !== undefined && requestedRevision !== revision) return { status: 409 }
+  return { status: 200, descriptorUrl, revision }
+}
 
 const labRequestOptions = (signal?: AbortSignal): RequestInit => {
   const timeout = AbortSignal.timeout(15000)
@@ -62,8 +93,10 @@ export const fetchGuidedLabDescriptor = async (descriptorUrl: string, signal?: A
   return response.ok ? parseGuidedLab(await response.json(), descriptorUrl) : undefined
 }
 
-export const fetchGuidedLabStandalone = async (entryUrl: string, signal?: AbortSignal) => {
-  const { headers } = await fetch(entryUrl, { ...labRequestOptions(signal), method: 'HEAD' })
+const probeLabEntry = async (entryUrl: string) => {
+  const response = await fetch(entryUrl, { ...labRequestOptions(), method: 'HEAD' })
+  if (!response.ok) return undefined
+  const { headers } = response
   // Lab HTML is hosted on a separate origin. An explicit CSP frame-ancestors overrides XFO.
   return (
     !/(?:^|;)\s*frame-ancestors\s/i.test(headers.get('content-security-policy') ?? '') &&
@@ -71,18 +104,45 @@ export const fetchGuidedLabStandalone = async (entryUrl: string, signal?: AbortS
   )
 }
 
+export const fetchGuidedLabStandalone = (entryUrl: string): Promise<boolean> => {
+  runtime.__aipochGuidedLabProbes ??= { pending: new Map(), completed: new Map() }
+  const { pending, completed } = runtime.__aipochGuidedLabProbes
+  const probing = pending.get(entryUrl)
+  if (probing) return probing
+  const previous = completed.get(entryUrl)
+  if (previous && previous.expiresAt > Date.now()) return Promise.resolve(previous.standalone)
+
+  // Launch and detail requests share this timeout-bound probe even if one caller disconnects.
+  // Only settled results participate in eviction, so a full cache cannot duplicate an active HEAD.
+  const result = probeLabEntry(entryUrl)
+    .catch(() => undefined)
+    .then((standalone) => {
+      const ttl = standalone === undefined ? LAB_PROBE_RETRY_MS : LAB_PROBE_TTL_MS
+      completed.delete(entryUrl)
+      if (completed.size >= LAB_PROBE_LIMIT) {
+        const oldest = completed.keys().next()
+        if (!oldest.done) completed.delete(oldest.value)
+      }
+      completed.set(entryUrl, { standalone: standalone ?? false, expiresAt: Date.now() + ttl })
+      return standalone ?? false
+    })
+    .finally(() => pending.delete(entryUrl))
+  pending.set(entryUrl, result)
+  return result
+}
+
 export const fetchGuidedLab = cache(async (descriptorUrl: string): Promise<GuidedLab> => {
   // The publisher always serves index.html. The descriptor adds an optional opening screenshot.
   const entryUrl = guidedLabEntryUrl(descriptorUrl)
-  const [descriptor, standalone] = await Promise.allSettled([
-    fetchGuidedLabDescriptor(descriptorUrl),
+  const [descriptor, standalone] = await Promise.all([
+    fetchGuidedLabDescriptor(descriptorUrl).catch(() => undefined),
     fetchGuidedLabStandalone(entryUrl)
   ])
   return {
     entryUrl,
-    previewUrl: descriptor.status === 'fulfilled' ? descriptor.value?.previewUrl : undefined,
-    screenshotUrl: descriptor.status === 'fulfilled' ? descriptor.value?.screenshotUrl : undefined,
-    standalone: standalone.status === 'fulfilled' && standalone.value
+    previewUrl: descriptor?.previewUrl,
+    screenshotUrl: descriptor?.screenshotUrl,
+    standalone
   }
 })
 

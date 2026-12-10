@@ -29,9 +29,14 @@ export const useCaseManifestHandlers = (origin: string) => {
   const attachmentSample = (mode: string) =>
     mode === 'attachment-references-archive' ? referenceOnlySample() : scienceAttachmentSample(1)
   let changedAttachment = false
+  let labRevision: string | undefined
   const entries = () =>
     mode === 'labs' || mode === 'standalone-labs'
-      ? guidedLabFixtures
+      ? guidedLabFixtures.map((item) =>
+          labRevision && item.experience
+            ? { ...item, experience: { ...item.experience, revision: labRevision } }
+            : item
+        )
       : mode.startsWith('attachment-')
         ? [attachmentCase]
         : useCaseManifest
@@ -47,6 +52,7 @@ export const useCaseManifestHandlers = (origin: string) => {
   let replayChunkDelayMs = 0
   let recordsChunkDelayMs = 0
   let recordsMode = 'normal'
+  let labDescriptorDelaySlug: string | undefined
   let labDescriptorDelayMs = 0
   let labDescriptorMode = 'normal'
   let labDescriptorRequests = 0
@@ -124,9 +130,11 @@ export const useCaseManifestHandlers = (origin: string) => {
         replayChunkDelayMs?: number
         recordsChunkDelayMs?: number
         recordsMode?: string
+        labDescriptorDelaySlug?: string
         labDescriptorDelayMs?: number
         labDescriptorMode?: string
         labHeadDelayMs?: number
+        labRevision?: string
         labHeadMode?: string
       }
       if (
@@ -169,6 +177,7 @@ export const useCaseManifestHandlers = (origin: string) => {
           !['normal', 'error', 'missing'].includes(update.recordsMode)) ||
         (update.labDescriptorMode !== undefined &&
           !['normal', 'error', 'missing'].includes(update.labDescriptorMode)) ||
+        (update.labRevision !== undefined && !/^[0-9a-f]{40}$/.test(update.labRevision)) ||
         (update.labHeadMode !== undefined && !['normal', 'error'].includes(update.labHeadMode)) ||
         [update.labDescriptorDelayMs, update.labHeadDelayMs].some(
           (delay) => delay !== undefined && (!Number.isInteger(delay) || delay < 0 || delay > 60000)
@@ -187,10 +196,12 @@ export const useCaseManifestHandlers = (origin: string) => {
       replayChunkDelayMs = update.replayChunkDelayMs ?? 0
       recordsChunkDelayMs = update.recordsChunkDelayMs ?? 0
       recordsMode = update.recordsMode ?? 'normal'
+      labDescriptorDelaySlug = update.labDescriptorDelaySlug
       labDescriptorDelayMs = update.labDescriptorDelayMs ?? 0
       labDescriptorMode = update.labDescriptorMode ?? 'normal'
       labDescriptorRequests = 0
       labHeadDelayMs = update.labHeadDelayMs ?? 0
+      labRevision = update.labRevision
       labHeadMode = update.labHeadMode ?? 'normal'
       labHeadRequests = 0
       revision += 1
@@ -300,7 +311,11 @@ export const useCaseManifestHandlers = (origin: string) => {
           if (path === `${prefix}lab.json`) {
             labDescriptorRequests += 1
             const responseMode = labDescriptorMode
-            if (labDescriptorDelayMs) await Bun.sleep(labDescriptorDelayMs)
+            if (
+              labDescriptorDelayMs &&
+              (!labDescriptorDelaySlug || labDescriptorDelaySlug === item.name)
+            )
+              await Bun.sleep(labDescriptorDelayMs)
             if (responseMode !== 'normal')
               return new HttpResponse(null, { status: responseMode === 'missing' ? 404 : 503 })
             return HttpResponse.json({

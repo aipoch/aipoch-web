@@ -4,6 +4,7 @@ import { ArrowUpRight } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import { guidedLabActionPath } from '@/lib/use-case-lab-url'
 import styles from './lab-carousel.module.css'
 import { useLabMedia } from './use-lab-media'
 
@@ -37,7 +38,7 @@ export function LabCarousel({ labs }: { labs: Card[] }) {
   const count = labs.length
   const wrap = (i: number) => ((i % count) + count) % count
   const active = labs[wrap(position)]
-  const screenshot = useLabMedia(active?.slug, active?.labManifestUrl)?.screenshotUrl
+  const screenshot = useLabMedia(active?.slug, active?.labManifestUrl, true)?.screenshotUrl
 
   useEffect(() => {
     if (count < 2 || hovered || keyboardFocus || reduced) return
@@ -87,7 +88,7 @@ export function LabCarousel({ labs }: { labs: Card[] }) {
           return (
             <a
               key={position + offset}
-              href={`/open-science/use-cases/${lab.slug}/open-lab`}
+              href={guidedLabActionPath(lab.slug, 'open-lab', lab.labManifestUrl)}
               target="_blank"
               rel="noopener"
               className={styles.card}
