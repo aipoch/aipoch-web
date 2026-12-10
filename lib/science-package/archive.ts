@@ -1,4 +1,5 @@
 import type { UseCasePackage } from '../use-case-types'
+import { ATTACHMENT_INDEX, isAttachmentName } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
@@ -12,6 +13,7 @@ const ENTRY_PATH =
 export const MAX_ARCHIVE_BYTES = 1024 ** 3
 const MAX_EXPANDED_BYTES = 2 * 1024 ** 3
 const MAX_JSON_BYTES = 128 * 1024 ** 2
+const JSON_ENTRIES = new Set(['manifest.json', 'session.json', 'records.json', ATTACHMENT_INDEX])
 
 export async function downloadPackage(
   info: UseCasePackage,
@@ -77,8 +79,54 @@ export async function downloadPackage(
   return archive
 }
 
-export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEntry>> {
+// Desktop tar writers add a local PAX header for non-ASCII or long names.
+const paxAttachment = (bytes: Uint8Array) => {
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const fields = new Map<string, string>()
+  for (let start = 0; start < bytes.length; ) {
+    const space = bytes.indexOf(32, start)
+    const length = space < 0 ? '' : decoder.decode(bytes.subarray(start, space))
+    const end = start + Number(length)
+    if (
+      !/^[1-9]\d*$/.test(length) ||
+      end <= space + 1 ||
+      end > bytes.length ||
+      bytes[end - 1] !== 10
+    )
+      throw new Error('Invalid PAX attachment header.')
+    const field = decoder.decode(bytes.subarray(space + 1, end - 1))
+    const equals = field.indexOf('=')
+    const key = field.slice(0, equals)
+    if (!['path', 'size'].includes(key) || fields.has(key))
+      throw new Error('Unsupported PAX attachment field.')
+    fields.set(key, field.slice(equals + 1))
+    start = end
+  }
+  const path = fields.get('path')
+  const size = fields.get('size')
+  if (
+    !path?.startsWith('attachment/') ||
+    !isAttachmentName(path.slice('attachment/'.length)) ||
+    (size !== undefined && !/^\d+$/.test(size))
+  )
+    throw new Error('Invalid PAX attachment path or size.')
+  return { path, size: size === undefined ? undefined : Number(size) }
+}
+
+export async function readArchive(
+  archive: Blob,
+  signal?: AbortSignal
+): Promise<Map<string, ArchiveEntry>> {
+  signal?.throwIfAborted()
   const reader = archive.stream().pipeThrough(new DecompressionStream('gzip')).getReader()
+  const cancel = () => void reader.cancel(signal?.reason).catch(() => {})
+  signal?.addEventListener('abort', cancel, { once: true })
+  const read = async () => {
+    signal?.throwIfAborted()
+    const next = await reader.read()
+    signal?.throwIfAborted()
+    return next
+  }
   let pending = new Uint8Array(0)
   let offset = 0
   let expanded = 0
@@ -86,7 +134,7 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
     const parts: Uint8Array[] = []
     while (size > 0) {
       if (offset === pending.length) {
-        const next = await reader.read()
+        const next = await read()
         if (next.done) throw new Error('The package archive is truncated.')
         pending = next.value
         offset = 0
@@ -106,16 +154,26 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
       .decode(header.subarray(start, start + length))
       .replace(/\0.*$/, '')
       .trim()
+  const pathText = (bytes: Uint8Array) => {
+    const end = bytes.indexOf(0)
+    return new TextDecoder('utf-8', { fatal: true }).decode(
+      end < 0 ? bytes : bytes.subarray(0, end)
+    )
+  }
   const entries = new Map<string, ArchiveEntry>()
+  const names = new Set<string>()
+  const directories = new Set<string>()
+  let pax: ReturnType<typeof paxAttachment> | undefined
   try {
     for (;;) {
       const header = new Uint8Array(await new Blob((await take(512)) as BlobPart[]).arrayBuffer())
       if (header.every((byte) => byte === 0)) {
+        if (pax) throw new Error('Missing PAX attachment file.')
         // Drain gzip to validate its trailer and reject nonzero data after the tar terminator.
         if (pending.subarray(offset).some((byte) => byte !== 0))
           throw new Error('Unexpected data after archive end.')
         for (;;) {
-          const next = await reader.read()
+          const next = await read()
           if (next.done) break
           expanded += next.value.length
           if (expanded > MAX_EXPANDED_BYTES || next.value.some((byte) => byte !== 0))
@@ -123,19 +181,13 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
         }
         break
       }
-      const name = text(header, 0, 100)
-      if (!ENTRY_PATH.test(name) || text(header, 345, 155) || ![0, 48].includes(header[156]))
-        throw new Error(`Unsupported archive entry: ${name}`)
-      if (entries.has(name) || entries.size >= 20000)
-        throw new Error('Duplicate entry or too many files in package.')
+      const type = header[156]
+      const name = pax?.path ?? (type === 120 ? '(PAX header)' : pathText(header.subarray(0, 100)))
+      const prefix = pax || type === 120 ? '' : pathText(header.subarray(345, 500))
+      const path = prefix ? `${prefix}/${name}` : name
       const sizeText = text(header, 124, 12)
       const size = Number.parseInt(sizeText, 8)
-      if (
-        !/^[0-7]+$/.test(sizeText) ||
-        !Number.isSafeInteger(size) ||
-        size < 0 ||
-        size > MAX_EXPANDED_BYTES
-      )
+      if (!/^[0-7]+$/.test(sizeText) || size > MAX_EXPANDED_BYTES)
         throw new Error(`Invalid archive size: ${name}`)
       const checksum = header.reduce(
         (sum, byte, index) => sum + (index >= 148 && index < 156 ? 32 : byte),
@@ -143,6 +195,36 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
       )
       if (checksum !== Number.parseInt(text(header, 148, 8), 8))
         throw new Error(`Invalid tar header checksum: ${name}`)
+      if (type === 120 && !pax && size <= 8192) {
+        pax = paxAttachment(
+          new Uint8Array(await new Blob((await take(size)) as BlobPart[]).arrayBuffer())
+        )
+        await take((512 - (size % 512)) % 512)
+        continue
+      }
+      if (!pax && type === 53 && size === 0 && /^(objects|attachment)\/?$/.test(path)) {
+        const directory = path.replace(/\/$/, '')
+        if (directories.has(directory)) throw new Error('Duplicate archive directory.')
+        directories.add(directory)
+        continue
+      }
+      const attachment =
+        path === ATTACHMENT_INDEX ||
+        (path.startsWith('attachment/') && isAttachmentName(path.slice('attachment/'.length)))
+      if (
+        (!attachment && !ENTRY_PATH.test(path)) ||
+        (prefix && text(header, 257, 6) !== 'ustar') ||
+        ![0, 48].includes(type) ||
+        (pax?.size !== undefined && pax.size !== size)
+      )
+        throw new Error(`Unsupported archive entry: ${path}`)
+      pax = undefined
+      const key = path.normalize('NFC').toLowerCase()
+      if (names.has(key) || names.size >= 20000)
+        throw new Error('Duplicate entry or too many files in package.')
+      names.add(key)
+      if (size > MAX_JSON_BYTES && JSON_ENTRIES.has(path))
+        throw new Error(`${path} exceeds the 128 MiB JSON limit.`)
       const hash = new Sha256()
       let remaining = size
       const body = new ReadableStream<Uint8Array>({
@@ -164,22 +246,53 @@ export async function readArchive(archive: Blob): Promise<Map<string, ArchiveEnt
         }
       })
       const blob = await new Response(body).blob()
-      entries.set(name, { blob, checksum: hash.hex() })
+      entries.set(path, { blob, checksum: hash.hex() })
       await take((512 - (size % 512)) % 512)
     }
+    if (directories.has('attachment') && !entries.has(ATTACHMENT_INDEX))
+      throw new Error('Missing package attachment index.')
     return entries
   } finally {
+    signal?.removeEventListener('abort', cancel)
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 }
 
-export async function readJson<T>(entry: ArchiveEntry | undefined, name: string): Promise<T> {
+export async function readJson<T>(
+  entry: ArchiveEntry | undefined,
+  name: string,
+  signal?: AbortSignal
+): Promise<T> {
+  signal?.throwIfAborted()
   if (!entry) throw new Error(`Package is missing ${name}.`)
   if (entry.blob.size > MAX_JSON_BYTES) throw new Error(`${name} exceeds the 128 MiB JSON limit.`)
+  const stream = entry.blob.stream()
+  const reader = signal ? stream.getReader() : undefined
+  const cancel = () => void reader?.cancel(signal?.reason).catch(() => {})
+  signal?.addEventListener('abort', cancel, { once: true })
   try {
-    return (await readJsonStream(entry.blob.stream())) as T
+    const readable = reader
+      ? new ReadableStream<Uint8Array>(
+          {
+            async pull(controller) {
+              const next = await reader.read()
+              if (next.done) controller.close()
+              else controller.enqueue(next.value)
+            },
+            cancel: (reason) => reader.cancel(reason)
+          },
+          { highWaterMark: 0 }
+        )
+      : stream
+    const value = await readJsonStream(readable)
+    signal?.throwIfAborted()
+    return value as T
   } catch {
+    signal?.throwIfAborted()
     throw new Error(`Invalid JSON in ${name}.`)
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+    reader?.releaseLock()
   }
 }

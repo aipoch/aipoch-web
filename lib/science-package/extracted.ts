@@ -1,5 +1,6 @@
 import type { UseCasePackage } from '../use-case-types'
 import { downloadPackage, type PackageProgress } from './archive'
+import { isAttachmentIdentity } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
 import { readJsonStream } from './json-stream'
 import {
@@ -96,6 +97,9 @@ export const prepareReplayPackage = async (
         }
         progress({ stage: 'parsing' })
         const result = parseExtractedSession(session, slug, base.href, runDocument)
+        const identity = { projectId: session.projectId, sessionId: session.id }
+        if (isAttachmentIdentity(identity))
+          result.session.attachments = { extractedBaseUrl: base.href, identity }
         const { sanitize } = buildSanitizer(session, runDocument)
         // Reviews cannot alter the finalized body. Each attempt waits for the entire records
         // document, including findings/dispositions/version associations arriving after reviews.

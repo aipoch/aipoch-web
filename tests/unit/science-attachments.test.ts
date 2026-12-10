@@ -1,0 +1,496 @@
+import { expect, spyOn, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
+import { Header, Pax } from 'tar'
+import { readArchive } from '../../lib/science-package/archive'
+import {
+  discoverAttachments,
+  loadAttachmentIndex,
+  previewAttachmentText
+} from '../../lib/science-package/attachment-download'
+import {
+  type AttachmentFile,
+  parseAttachmentIndex
+} from '../../lib/science-package/attachment-index'
+import { readVerifiedPackage } from '../../lib/science-package/parse'
+import { scienceAttachmentSample } from '../../mocks/fixtures/science-attachments'
+import { packScience } from '../../mocks/fixtures/science-package'
+
+const sample = new URL('../../mocks/fixtures/science-attachments/v1.science', import.meta.url)
+const attachmentPath = 'attachment/测量 #1 50%.csv'
+
+const attachmentFeatures = [
+  'attachment',
+  'attachment-resources-v1',
+  'attachment-folders-v1',
+  'attachment-capacity-v1'
+]
+const addedAt = '2026-12-07T12:00:00Z'
+const payload = Buffer.from('Supplemental contents')
+const sha256 = createHash('sha256').update(payload).digest('hex')
+
+const attachment = (
+  id: string,
+  name: string,
+  categoryId: string | null = null
+): AttachmentFile => ({
+  id: `att_${id}`,
+  name,
+  originalName: name,
+  categoryId,
+  size: payload.length,
+  sha256,
+  mimeType: 'text/plain',
+  addedAt
+})
+
+const folders = [
+  { id: 'cat_root', name: 'Evidence', createdAt: addedAt },
+  { id: 'cat_branch', name: 'Evidence', createdAt: addedAt, parentId: 'cat_root' },
+  { id: 'cat_sub', name: 'Sources', createdAt: addedAt, parentId: 'cat_branch' },
+  { id: 'cat_leaf', name: 'Sources', createdAt: addedAt, parentId: 'cat_sub' }
+]
+
+const currentIndex = (projectId: string, sessionId: string) => ({
+  schemaVersion: 1 as const,
+  projectId,
+  sessionId,
+  revision: 1,
+  categories: folders,
+  files: [
+    attachment('note', 'introduction.md'),
+    attachment('markdown-file', 'attachment.md', 'cat_leaf'),
+    ...Array.from({ length: 49 }, (_, i) => attachment(String(i), `source-${i}.txt`)),
+    {
+      ...attachment('resource', 'resource.zip'),
+      resource: { kind: 'skill' as const, id: 'example-skill', name: 'Example skill' },
+      resourceContentSha256: 'a'.repeat(64)
+    }
+  ]
+})
+
+test('verifies four-level folders, 51 ordinary files and resource digests in an archive', async () => {
+  const sample = await scienceAttachmentSample(1)
+  const files = Object.fromEntries(
+    [...sample.files].filter(([path]) => !path.startsWith('attachment/'))
+  )
+  const manifest = JSON.parse(files['manifest.json'].toString())
+  const index = currentIndex(manifest.source.projectId, manifest.source.sessionId)
+  manifest.requiredFeatures = attachmentFeatures
+  files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
+  files['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+  for (const file of index.files) files[`attachment/${file.name}`] = payload
+
+  const { attachments } = await readVerifiedPackage(new Blob([packScience(files) as BlobPart]))
+  expect(attachments?.index).toEqual(index)
+  expect(await attachments?.files['att_markdown-file'].text()).toBe(payload.toString())
+})
+
+test('discovers a current extracted package and reads its index and flat payload on demand', async () => {
+  const index = currentIndex('project', 'session')
+  const base = 'https://example.test/case/extracted/'
+  const fetch = spyOn(globalThis, 'fetch')
+  fetch
+    .mockResolvedValueOnce(
+      Response.json({
+        format: 'open-science-session',
+        schemaVersion: 1,
+        requiredFeatures: attachmentFeatures,
+        source: { projectId: index.projectId, sessionId: index.sessionId }
+      })
+    )
+    .mockResolvedValueOnce(Response.json(index))
+    .mockResolvedValueOnce(new Response(payload))
+  try {
+    const signal = new AbortController().signal
+    const source = await discoverAttachments(base, signal)
+    if (!source) throw new Error('Expected extracted attachments')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const parsed = await loadAttachmentIndex(source, signal)
+    expect(parsed).toEqual(index)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(await previewAttachmentText(source.base, parsed.files[1], signal)).toBe(
+      payload.toString()
+    )
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      `${base}manifest.json`,
+      'https://example.test/case/attachment/attachment.json',
+      'https://example.test/case/attachment/attachment.md'
+    ])
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('allows attachment.md as a regular file or resource', () => {
+  const raw = { ...currentIndex('project', 'session'), categories: [] }
+  const note = attachment('note', 'introduction.md')
+  const file = attachment('ordinary', 'attachment.md')
+  for (const files of [[file], [note, file]]) {
+    const index = { ...raw, files }
+    expect(parseAttachmentIndex(index, ['attachment'])).toEqual(index)
+  }
+  const resource = {
+    ...file,
+    resource: { kind: 'connector' as const, id: 'example', name: 'Example connector' }
+  }
+  const index = { ...raw, files: [note, resource] }
+  expect(parseAttachmentIndex(index, attachmentFeatures.slice(0, 2))).toEqual(index)
+})
+
+test.each([
+  ['mixed case', attachment('mixed-case', 'Introduction.MD')],
+  ['categorized', attachment('categorized', 'introduction.md', 'cat_root')],
+  [
+    'resource',
+    {
+      ...attachment('resource', 'introduction.md'),
+      resource: { kind: 'skill' as const, id: 'sample', name: 'Sample' }
+    }
+  ]
+] as const)('rejects invalid introduction entries even with a root attachment.md (%s)', (_, file) => {
+  const index = {
+    ...currentIndex('project', 'session'),
+    categories: [folders[0]],
+    files: [file, attachment('ordinary', 'attachment.md')]
+  }
+  const features = 'resource' in file ? attachmentFeatures.slice(0, 2) : ['attachment']
+  expect(() => parseAttachmentIndex(index, features)).toThrow(/invalid attachment index/i)
+})
+
+test('rejects decomposed filenames even with a root attachment.md', async () => {
+  const file = attachment('decomposed', 'café.csv'.normalize('NFD'))
+  const index = {
+    ...currentIndex('project', 'session'),
+    categories: [],
+    files: [file, attachment('ordinary', 'attachment.md')]
+  }
+  expect(() => parseAttachmentIndex(index, ['attachment'])).toThrow(/invalid attachment index/i)
+
+  const archive = packScience({ [`attachment/${file.name}`]: payload })
+  await expect(readArchive(new Blob([archive as BlobPart]))).rejects.toThrow(/attachment/i)
+})
+
+test.each([
+  '2026-12-07T12:00Z',
+  '2026-12-07T12:00:00+0230',
+  '2026-02-29T12:00:00Z',
+  '2026-12-07T24:00:00Z'
+])('rejects non-native timestamps in files and categories (%s)', (value) => {
+  const file = attachment('ordinary', 'file.txt')
+  const index = { ...currentIndex('project', 'session'), categories: [folders[0]], files: [file] }
+  for (const invalid of [
+    { ...index, files: [{ ...file, addedAt: value }] },
+    { ...index, files: [{ ...file, updatedAt: value }] },
+    { ...index, categories: [{ ...folders[0], createdAt: value }] }
+  ]) {
+    expect(() => parseAttachmentIndex(invalid, ['attachment'])).toThrow(/invalid attachment index/i)
+  }
+})
+
+test('accepts native timestamps with a leap day, fractional seconds and an offset', () => {
+  const file = {
+    ...attachment('ordinary', 'file.txt'),
+    addedAt: '0000-02-29T12:00:00Z',
+    updatedAt: '2024-02-29T12:00:00.123456+23:59'
+  }
+  const index = { ...currentIndex('project', 'session'), categories: [], files: [file] }
+  expect(parseAttachmentIndex(index, ['attachment'])).toEqual(index)
+})
+
+test('counts resource identifiers and names by Unicode code point', () => {
+  const index = { ...currentIndex('project', 'session'), categories: [], files: [] }
+  const valid = { kind: 'skill' as const, id: '😃'.repeat(512), name: '🔬'.repeat(512) }
+  const read = (resource: unknown) =>
+    parseAttachmentIndex(
+      { ...index, resourceReferences: [resource] },
+      attachmentFeatures.slice(0, 2)
+    )
+
+  expect(read(valid).resourceReferences).toEqual([valid])
+  expect(() => read({ ...valid, id: `${valid.id}😃` })).toThrow(/invalid attachment index/i)
+  expect(() => read({ ...valid, name: `${valid.name}🔬` })).toThrow(/invalid attachment index/i)
+})
+
+test('requires the exact resource fields and unique kind/id across files and references', () => {
+  const resource = { kind: 'connector' as const, id: 'catalog', name: 'Example catalog' }
+  const index = {
+    ...currentIndex('project', 'session'),
+    categories: [],
+    files: [{ ...attachment('resource', 'catalog.json'), resource }]
+  }
+  const features = attachmentFeatures.slice(0, 2)
+  for (const reference of [
+    { ...resource, referenceOnly: true },
+    { ...resource, name: 'Alias' }
+  ]) {
+    expect(() =>
+      parseAttachmentIndex({ ...index, resourceReferences: [reference] }, features)
+    ).toThrow(/invalid attachment/i)
+  }
+  const reference = { ...resource, kind: 'skill' }
+  expect(
+    parseAttachmentIndex({ ...index, resourceReferences: [reference] }, features)
+  ).toMatchObject({
+    resourceReferences: [reference]
+  })
+})
+
+test('requires valid source identity for extracted manifests declaring attachments', async () => {
+  const base = 'https://example.test/case/extracted/'
+  const signal = new AbortController().signal
+  const fetch = spyOn(globalThis, 'fetch')
+  try {
+    for (const source of [
+      undefined,
+      { projectId: '', sessionId: 'session' },
+      { projectId: 'project', sessionId: '../session' }
+    ]) {
+      fetch.mockResolvedValueOnce(
+        Response.json({
+          format: 'open-science-session',
+          schemaVersion: 1,
+          requiredFeatures: ['attachment'],
+          source
+        })
+      )
+      await expect(discoverAttachments(base, signal)).rejects.toThrow(/source identity/i)
+    }
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('rejects an extracted index whose identity differs from its manifest', async () => {
+  const index = {
+    ...currentIndex('project', 'session'),
+    categories: [],
+    files: [attachment('note', 'introduction.md')]
+  }
+  const base = 'https://example.test/case/extracted/'
+  const signal = new AbortController().signal
+  const fetch = spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({
+      format: 'open-science-session',
+      schemaVersion: 1,
+      source: { projectId: index.projectId, sessionId: index.sessionId },
+      requiredFeatures: ['attachment']
+    })
+  )
+  try {
+    const source = await discoverAttachments(base, signal)
+    if (!source) throw new Error('Expected extracted attachments')
+    for (const field of ['projectId', 'sessionId']) {
+      fetch.mockResolvedValueOnce(Response.json({ ...index, [field]: 'different' }))
+      await expect(loadAttachmentIndex(source, signal)).rejects.toThrow(/different session/i)
+    }
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('rejects unsupported required features in extracted attachment discovery', async () => {
+  const base = 'https://example.test/case/extracted/'
+  const signal = new AbortController().signal
+  const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(
+    Response.json({
+      format: 'open-science-session',
+      schemaVersion: 1,
+      source: { projectId: 'project', sessionId: 'session' },
+      requiredFeatures: ['attachment', 'future-feature']
+    })
+  )
+  try {
+    await expect(discoverAttachments(base, signal)).rejects.toThrow(
+      'Unsupported required feature: future-feature'
+    )
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('rejects inconsistent declarations, invalid folder trees and bad resource digests', () => {
+  const index = currentIndex('project', 'session')
+  for (const feature of attachmentFeatures.slice(1)) {
+    expect(() =>
+      parseAttachmentIndex(
+        index,
+        attachmentFeatures.filter((value) => value !== feature)
+      )
+    ).toThrow(/declaration/i)
+  }
+  const changeFolders = (categories: typeof folders) =>
+    parseAttachmentIndex({ ...index, categories }, attachmentFeatures)
+  expect(() =>
+    changeFolders([{ ...folders[0], parentId: 'cat_leaf' }, ...folders.slice(1)])
+  ).toThrow(/attachment index/i)
+  expect(() =>
+    changeFolders([folders[0], { ...folders[1], parentId: 'cat_missing' }, ...folders.slice(2)])
+  ).toThrow(/attachment index/i)
+  expect(() =>
+    changeFolders([...folders, { ...folders[3], id: 'cat_extra', parentId: 'cat_leaf' }])
+  ).toThrow(/attachment index/i)
+  expect(() =>
+    changeFolders([...folders, { ...folders[3], id: 'cat_extra', name: 'sources' }])
+  ).toThrow(/attachment index/i)
+  expect(() =>
+    parseAttachmentIndex(
+      {
+        ...index,
+        files: [{ ...index.files[0], resourceContentSha256: 'bad' }, ...index.files.slice(1)]
+      },
+      attachmentFeatures
+    )
+  ).toThrow(/attachment index/i)
+})
+
+test('requires the extended-capacity flag only for 51–100 ordinary files', () => {
+  const { projectId, sessionId, revision, schemaVersion } = currentIndex('project', 'session')
+  const ordinary = Array.from({ length: 101 }, (_, i) => attachment(String(i), `file-${i}.txt`))
+  const resources = Array.from({ length: 50 }, (_, i) => ({
+    ...attachment(`resource-${i}`, `resource-${i}.zip`),
+    resource: { kind: 'skill' as const, id: String(i), name: `Skill ${i}` }
+  }))
+  const read = (count: number, extended: boolean) =>
+    parseAttachmentIndex(
+      {
+        projectId,
+        sessionId,
+        revision,
+        schemaVersion,
+        categories: [],
+        files: [...ordinary.slice(0, count), ...resources]
+      },
+      extended
+        ? ['attachment', 'attachment-resources-v1', 'attachment-capacity-v1']
+        : attachmentFeatures.slice(0, 2)
+    )
+  expect(read(50, false).files).toHaveLength(100)
+  expect(() => read(50, true)).toThrow(/capacity declaration/i)
+  expect(() => read(51, false)).toThrow(/capacity declaration/i)
+  expect(read(100, true).files).toHaveLength(150)
+  expect(() => read(101, true)).toThrow(/attachment index/i)
+})
+
+test('rejects attachment subfeatures without attachment in either transport', async () => {
+  const sample = await scienceAttachmentSample(1)
+  const files = Object.fromEntries(
+    [...sample.files].filter(([path]) => !path.startsWith('attachment/'))
+  )
+  const manifest = JSON.parse(files['manifest.json'].toString())
+  const fetch = spyOn(globalThis, 'fetch')
+  try {
+    for (const feature of attachmentFeatures.slice(1)) {
+      manifest.requiredFeatures = [feature]
+      files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
+      fetch.mockResolvedValue(Response.json(manifest))
+      await expect(
+        discoverAttachments('https://example.test/case/extracted/', new AbortController().signal)
+      ).rejects.toThrow(/attachment feature declaration/i)
+      await expect(readVerifiedPackage(new Blob([packScience(files) as BlobPart]))).rejects.toThrow(
+        /attachment feature declaration/i
+      )
+    }
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('verifies Science attachments and preserves the UTF-8 PAX filename', async () => {
+  const result = await readVerifiedPackage(Bun.file(sample))
+  expect(await result.objects.get(attachmentPath)?.blob.text()).toContain('A,17')
+  expect(result.objects.has('attachment/attachment.json')).toBe(true)
+})
+
+test('rejects modified or undeclared attachment bytes in the archive', async () => {
+  const { objects } = await readVerifiedPackage(Bun.file(sample))
+  const files = Object.fromEntries(
+    await Promise.all(
+      [...objects].map(async ([path, { blob }]) => [path, new Uint8Array(await blob.arrayBuffer())])
+    )
+  )
+  const read = (entries: typeof files) =>
+    readVerifiedPackage(new Blob([packScience(entries) as BlobPart]))
+  await expect(read({ ...files, [attachmentPath]: new Uint8Array(23) })).rejects.toThrow(
+    /attachment.*verification/i
+  )
+  await expect(read({ ...files, 'attachment/extra.txt': new Uint8Array() })).rejects.toThrow(
+    /unverified archive entry/i
+  )
+})
+
+test('reads long attachment names with the desktop tar writer’s ustar prefix and PAX encoding', async () => {
+  const names = [`${'a'.repeat(95)}.txt`, `${'文'.repeat(80)} #%.txt`]
+  const data = Buffer.from('Attachment')
+  const members = names.map((name) => {
+    const path = `attachment/${name}`
+    const block = Buffer.alloc(512)
+    const header = new Header({ path, type: 'File', size: data.length, mode: 0o644 })
+    const extended = header.encode(block)
+      ? new Pax({ path, size: data.length }).encode()
+      : undefined
+    return Buffer.concat([
+      extended ?? Buffer.alloc(0),
+      block,
+      data,
+      Buffer.alloc(512 - data.length)
+    ])
+  })
+  const archive = gzipSync(Buffer.concat([...members, Buffer.alloc(1024)]))
+  const entries = await readArchive(new Blob([archive]))
+  expect([...entries.keys()]).toEqual(names.map((name) => `attachment/${name}`))
+})
+
+test('keeps a known attachment source retryable when its discovery document is unavailable', async () => {
+  const request = spyOn(globalThis, 'fetch')
+  const signal = new AbortController().signal
+  const base = 'https://example.test/case/extracted/'
+  try {
+    for (const status of [403, 404]) {
+      request.mockResolvedValue(new Response(null, { status }))
+      expect(await discoverAttachments(base, signal)).toBeNull()
+      await expect(discoverAttachments(base, signal, true)).rejects.toThrow(`HTTP ${status}`)
+    }
+    request.mockResolvedValue(Response.json({ format: 'open-science-session', schemaVersion: 1 }))
+    expect(await discoverAttachments(base, signal, true)).toBeNull()
+  } finally {
+    request.mockRestore()
+  }
+})
+
+test('replays attachments alongside inventory-backed film and log evidence', async () => {
+  const sample = await scienceAttachmentSample(1)
+  const files = Object.fromEntries(sample.files)
+  const manifest = JSON.parse(files['manifest.json'].toString())
+  const contents = Buffer.from('example evidence')
+  const checksum = createHash('sha256').update(contents).digest('hex')
+  const path = `objects/${checksum}`
+  manifest.inventory.push({
+    path,
+    storageKey: 'execution-file-evidence/p/s/log.txt',
+    kind: 'file',
+    sizeBytes: contents.length,
+    checksum
+  })
+  manifest.requiredFeatures.push('research-film', 'log-evidence', 'compute-log-evidence')
+  files[path] = contents
+  const read = () => {
+    files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
+    return readVerifiedPackage(new Blob([packScience(files) as BlobPart]))
+  }
+  expect((await read()).attachments?.index.resourceReferences).toHaveLength(1)
+  files[path] = Buffer.alloc(contents.length)
+  await expect(read()).rejects.toThrow(/inventory verification failed/i)
+  files[path] = contents
+  for (const unsupported of [
+    'scene-video-film',
+    'web-evidence-v2',
+    'web-restricted-result-v1',
+    'web-search-operations-v1',
+    'future-feature'
+  ]) {
+    manifest.requiredFeatures.push(unsupported)
+    await expect(read()).rejects.toThrow(`Unsupported required feature: ${unsupported}`)
+    manifest.requiredFeatures.pop()
+  }
+})

@@ -44,7 +44,11 @@ self.onmessage = async ({ data }: MessageEvent<WorkerRequest>) => {
           )
         return value
       }
-      send({ type: 'ready', data: resolve(parsed) as UseCaseSession })
+      const { attachments, ...session } = parsed
+      send({
+        type: 'ready',
+        data: { ...(resolve(session) as UseCaseSession), ...(attachments ? { attachments } : {}) }
+      })
       parsed = undefined
       void loadReviews()
     }

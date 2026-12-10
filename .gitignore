@@ -37,3 +37,6 @@ public/use-cases/
 
 # Local handoff docs for the use-case pipeline (kept off the repo)
 session-packages/*.md
+
+# Local attachment review screenshot
+/docs/reviews/science-attachments/replay.png

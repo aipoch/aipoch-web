@@ -50,6 +50,10 @@ test('loads review records without a manifest and leaves artifact bytes on the C
   expect(requests[0]).toBe(`${base}session.json`)
   expect(requests).not.toContain(info.url)
   expect(result.session.title).toBe('Extracted sample')
+  expect(result.session.attachments).toEqual({
+    extractedBaseUrl: base,
+    identity: { projectId: 'mock-project', sessionId: 'mock-session' }
+  })
   const report = result.session.assets['files/coverage_report.md']
   expect(report.url).toBe(`${base}files/coverage_report.md#coverage_report.md`)
   expect(requests).not.toContain(report.url.split('#')[0])
@@ -102,6 +106,7 @@ test('empty sessions need no notebook or archive after the independent metadata 
   const result = await loadReplayPackage(info, 'sample', () => {})
   expect(result.session.title).toBe('Empty session')
   expect(result.session.items).toEqual([])
+  expect(result.session.attachments).toBeUndefined()
   expect(requests).toEqual([`${base}session.json`, `${base}records.json`])
 })
 

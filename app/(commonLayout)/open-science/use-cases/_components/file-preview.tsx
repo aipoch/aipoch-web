@@ -13,7 +13,7 @@ import {
   ZoomIn,
   ZoomOut
 } from 'lucide-react'
-import { AnimatePresence, motion, useIsPresent } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import {
   createContext,
   type ReactNode,
@@ -43,45 +43,6 @@ export { canOpenInNewTab, previewKindFor } from './preview-kind'
 const isTextKind = (kind: PreviewKind | null): kind is 'markdown' | 'json' | 'csv' | 'text' =>
   kind === 'markdown' || kind === 'json' || kind === 'csv' || kind === 'text'
 
-// Minimal RFC-4180-ish CSV parser (quoted fields, escaped quotes, newlines in quotes).
-const parseCsv = (text: string): string[][] => {
-  const rows: string[][] = []
-  let field = ''
-  let row: string[] = []
-  let inQuotes = false
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i]
-    if (inQuotes) {
-      if (char === '"') {
-        if (text[i + 1] === '"') {
-          field += '"'
-          i++
-        } else {
-          inQuotes = false
-        }
-      } else {
-        field += char
-      }
-    } else if (char === '"') {
-      inQuotes = true
-    } else if (char === ',') {
-      row.push(field)
-      field = ''
-    } else if (char === '\n' || char === '\r') {
-      if (char === '\r' && text[i + 1] === '\n') i++
-      row.push(field)
-      field = ''
-      if (row.some((cell) => cell !== '')) rows.push(row)
-      row = []
-    } else {
-      field += char
-    }
-  }
-  row.push(field)
-  if (row.some((cell) => cell !== '')) rows.push(row)
-  return rows
-}
-
 const CSV_PREVIEW_ROWS = 100
 const CSV_PREVIEW_COLUMNS = 24
 
@@ -97,21 +58,73 @@ export interface CsvPreviewModel {
   totalKnown: boolean
 }
 
-// First row is treated as column headers (CSV does not mark them); the UI
-// discloses the convention in the footer, like the app's CsvPreviewRenderer.
+// Scan every nonempty row for the totals while retaining only the displayed cells.
 export const buildCsvPreviewModel = (text: string): CsvPreviewModel | undefined => {
-  const rows = parseCsv(text)
+  const rows: string[][] = []
+  let previewRow: string[] | undefined = []
+  let field = ''
+  let inQuotes = false
+  let rowHasValue = false
+  let rowWidth = 0
+  let nonemptyRows = 0
+  let columnCount = 0
+
+  const append = (char: string) => {
+    rowHasValue = true
+    if (previewRow && rowWidth < CSV_PREVIEW_COLUMNS) field += char
+  }
+  const finishField = () => {
+    if (previewRow && rowWidth < CSV_PREVIEW_COLUMNS) previewRow.push(field)
+    rowWidth++
+    field = ''
+  }
+  const finishRow = () => {
+    finishField()
+    if (rowHasValue) {
+      nonemptyRows++
+      columnCount = Math.max(columnCount, rowWidth)
+      if (previewRow) {
+        rows.push(previewRow)
+        previewRow = rows.length <= CSV_PREVIEW_ROWS ? [] : undefined
+      }
+    } else if (previewRow) {
+      previewRow.length = 0
+    }
+    rowWidth = 0
+    rowHasValue = false
+  }
+
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]
+    if (char === '"') {
+      if (inQuotes && text[index + 1] === '"') {
+        append('"')
+        index++
+      } else {
+        inQuotes = !inQuotes
+      }
+    } else if (!inQuotes && char === ',') {
+      finishField()
+    } else if (!inQuotes && (char === '\n' || char === '\r')) {
+      if (char === '\r' && text[index + 1] === '\n') index++
+      finishRow()
+    } else {
+      append(char)
+    }
+  }
+  finishRow()
+
   const [header, ...body] = rows
   if (!header) return undefined
-  const columnCount = Math.max(0, ...rows.map((row) => row.length))
+  const rowCount = nonemptyRows - 1
   const visibleColumnCount = Math.min(columnCount, CSV_PREVIEW_COLUMNS)
   return {
     headers: Array.from({ length: visibleColumnCount }, (_, index) => header[index] ?? ''),
-    rows: body.slice(0, CSV_PREVIEW_ROWS),
-    rowCount: body.length,
+    rows: body,
+    rowCount,
     columnCount,
-    hiddenColumnCount: Math.max(columnCount - visibleColumnCount, 0),
-    totalKnown: body.length <= CSV_PREVIEW_ROWS
+    hiddenColumnCount: columnCount - visibleColumnCount,
+    totalKnown: rowCount <= CSV_PREVIEW_ROWS
   }
 }
 
@@ -201,7 +214,15 @@ const PREVIEW_LANGUAGE_BY_EXT: Record<string, string> = {
 
 // JSON keeps its original formatting (no stringify reflow); both JSON and
 // text/code previews get Shiki highlighting and line numbers, like the app.
-const TextContent = ({ kind, name, text }: { kind: PreviewKind; name: string; text: string }) => {
+export const FileTextContent = ({
+  kind,
+  name,
+  text
+}: {
+  kind: PreviewKind
+  name: string
+  text: string
+}) => {
   if (kind === 'markdown') return <SessionMarkdown content={text} />
   if (kind === 'csv') return <CsvPreview text={text} />
   const language = kind === 'json' ? 'json' : PREVIEW_LANGUAGE_BY_EXT[extensionOf(name)]
@@ -219,7 +240,16 @@ const TextContent = ({ kind, name, text }: { kind: PreviewKind; name: string; te
   )
 }
 
-const ImageContent = ({ file }: { file: PreviewFile }) => {
+export const FileImageContent = ({
+  file,
+  fitOnOpen = false,
+  onError
+}: {
+  file: PreviewFile
+  fitOnOpen?: boolean
+  onError?: () => void
+}) => {
+  const reduceMotion = useReducedMotion()
   const containerRef = useRef<HTMLDivElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
   const panzoomRef = useRef<PanzoomObject | null>(null)
@@ -228,38 +258,56 @@ const ImageContent = ({ file }: { file: PreviewFile }) => {
 
   // Wheel zoom + drag pan; initialize only after the image has measurable size.
   useEffect(() => {
-    if (!loaded || !imageRef.current) return
-    const panzoom = Panzoom(imageRef.current, {
+    const image = imageRef.current
+    const container = containerRef.current
+    if (!loaded || !image || !container) return
+    const panzoom = Panzoom(image, {
       maxScale: 8,
-      minScale: 0.5,
-      contain: 'outside',
+      minScale: fitOnOpen ? 1 : 0.5,
+      // Inline scientific figures start with the entire plot and axes visible.
+      contain: fitOnOpen ? undefined : 'outside',
+      panOnlyWhenZoomed: fitOnOpen,
+      touchAction: fitOnOpen ? 'pan-y' : 'none',
       cursor: 'grab'
     })
     panzoomRef.current = panzoom
-    const container = containerRef.current
     const onWheel = (event: WheelEvent) => {
-      event.preventDefault()
+      if (fitOnOpen && !event.ctrlKey && !event.metaKey) return
       panzoom.zoomWithWheel(event)
-      setZoomed(true)
+      if (!fitOnOpen) setZoomed(true)
     }
-    container?.addEventListener('wheel', onWheel, { passive: false })
+    const syncFit = () => {
+      const magnified = panzoom.getScale() > 1
+      const { x, y } = panzoom.getPan()
+      if (!magnified && (x !== 0 || y !== 0)) panzoom.reset({ animate: false })
+      panzoom.setOptions({ touchAction: magnified ? 'none' : 'pan-y' })
+      setZoomed(magnified)
+    }
+    container.addEventListener('wheel', onWheel, { passive: false })
+    if (fitOnOpen) {
+      image.addEventListener('panzoomzoom', syncFit)
+      image.addEventListener('panzoomreset', syncFit)
+    }
     return () => {
-      container?.removeEventListener('wheel', onWheel)
+      container.removeEventListener('wheel', onWheel)
+      image.removeEventListener('panzoomzoom', syncFit)
+      image.removeEventListener('panzoomreset', syncFit)
       panzoom.destroy()
+      panzoom.resetStyle()
       panzoomRef.current = null
     }
-  }, [loaded])
+  }, [loaded, fitOnOpen])
 
   const zoomIn = () => {
-    panzoomRef.current?.zoomIn({ animate: true })
-    setZoomed(true)
+    panzoomRef.current?.zoomIn({ animate: !reduceMotion })
+    if (!fitOnOpen) setZoomed(true)
   }
   const zoomOut = () => {
-    panzoomRef.current?.zoomOut({ animate: true })
-    setZoomed(true)
+    panzoomRef.current?.zoomOut({ animate: !reduceMotion })
+    if (!fitOnOpen) setZoomed(true)
   }
   const reset = () => {
-    panzoomRef.current?.reset({ animate: true })
+    panzoomRef.current?.reset({ animate: !reduceMotion })
     setZoomed(false)
   }
 
@@ -276,6 +324,7 @@ const ImageContent = ({ file }: { file: PreviewFile }) => {
           src={file.url}
           alt={file.name}
           onLoad={() => setLoaded(true)}
+          onError={onError}
           className="max-h-[70vh] w-auto max-w-full select-none"
           draggable={false}
         />
@@ -325,6 +374,7 @@ const TEXT_HIGHLIGHT_CHAR_LIMIT = 1024 * 1024
 const FilePreviewDialog = ({ file, onClose }: { file: PreviewFile; onClose: () => void }) => {
   const kind = previewKindFor(file.name, file.mimeType)
   const isPresent = useIsPresent()
+  const reduceMotion = useReducedMotion()
   const panelRef = useRef<HTMLDivElement>(null)
   const [textState, setTextState] = useState<{
     text?: string
@@ -442,7 +492,7 @@ const FilePreviewDialog = ({ file, onClose }: { file: PreviewFile; onClose: () =
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.15 }}
+        transition={{ duration: reduceMotion ? 0 : 0.15 }}
       />
       <motion.div
         ref={panelRef}
@@ -451,7 +501,7 @@ const FilePreviewDialog = ({ file, onClose }: { file: PreviewFile; onClose: () =
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.97, y: 8 }}
-        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.16, 1, 0.3, 1] }}
       >
         <div className="flex items-center gap-2 border-b border-border-200/70 px-4 py-3">
           <FileText className="size-4 shrink-0 text-text-300" aria-hidden="true" />
@@ -514,7 +564,7 @@ const FilePreviewDialog = ({ file, onClose }: { file: PreviewFile; onClose: () =
               Could not load the file: {textState.error}
             </p>
           ) : kind === 'image' ? (
-            <ImageContent file={file} />
+            <FileImageContent file={file} />
           ) : kind === 'pdf' && !textState.pdfUrl ? (
             <p role="status">Loading…</p>
           ) : kind === 'pdf' ? (
@@ -540,7 +590,10 @@ const FilePreviewDialog = ({ file, onClose }: { file: PreviewFile; onClose: () =
           ) : isTextKind(kind) ? (
             textState.text === undefined ? (
               <div className="flex flex-1 items-center justify-center gap-2 text-text-300">
-                <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                <LoaderCircle
+                  className="size-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
                 <span className="text-sm">Loading…</span>
               </div>
             ) : (
@@ -556,7 +609,10 @@ const FilePreviewDialog = ({ file, onClose }: { file: PreviewFile; onClose: () =
                       className="inline-flex items-center gap-1 font-medium text-text-100 underline underline-offset-2 transition-colors hover:text-text-000 disabled:opacity-60"
                     >
                       {loadingFull ? (
-                        <LoaderCircle className="size-3 animate-spin" aria-hidden="true" />
+                        <LoaderCircle
+                          className="size-3 animate-spin motion-reduce:animate-none"
+                          aria-hidden="true"
+                        />
                       ) : null}
                       {loadingFull ? 'Loading…' : 'Load full content'}
                     </button>
@@ -567,7 +623,7 @@ const FilePreviewDialog = ({ file, onClose }: { file: PreviewFile; onClose: () =
                     Invalid JSON — showing the raw file content.
                   </p>
                 ) : null}
-                <TextContent kind={kind} name={file.name} text={textState.text} />
+                <FileTextContent kind={kind} name={file.name} text={textState.text} />
               </div>
             )
           ) : (

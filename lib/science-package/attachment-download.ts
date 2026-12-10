@@ -1,0 +1,200 @@
+import { waitForBrowserMock } from '../../mocks/ready'
+import type { UseCasePackage } from '../use-case-types'
+import {
+  ATTACHMENT_FEATURE,
+  ATTACHMENT_SUBFEATURES,
+  type AttachmentFile,
+  type AttachmentIndex,
+  assertSameAttachmentSession,
+  assertSupportedPackageFeatures,
+  isAttachmentIdentity,
+  parseAttachmentIndex
+} from './attachment-index'
+import { fetchReplayResponse } from './idle-response'
+import { readJsonStream } from './json-stream'
+import { Sha256 } from './sha256'
+
+export { assertSameAttachmentSession } from './attachment-index'
+
+export const MAX_ATTACHMENT_PREVIEW_BYTES = 2 * 1024 ** 2
+export const MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES = 16 * 1024 ** 2
+
+const readJson = async (response: Response, limit: number) => {
+  if (!response.ok || !response.body)
+    throw new Error(`Attachment metadata HTTP ${response.status}.`)
+  let length = 0
+  return readJsonStream(
+    response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          length += chunk.length
+          if (length > limit) throw new Error('Attachment metadata exceeds the browser limit.')
+          controller.enqueue(chunk)
+        }
+      })
+    )
+  )
+}
+
+export async function checkAttachmentDiscovery(
+  extractedBaseUrl: string,
+  signal: AbortSignal,
+  refresh = false
+) {
+  await waitForBrowserMock()
+  const response = await fetchReplayResponse(
+    new URL('manifest.json', extractedBaseUrl),
+    signal,
+    refresh ? 'reload' : 'no-cache'
+  )
+  // Older cases may not have retained the extracted manifest.
+  // After discovery, only a successfully read manifest can withdraw the feature.
+  if (!refresh && [403, 404].includes(response.status)) return 'missing' as const
+  const manifest = (await readJson(response, 8 * 1024 ** 2)) as {
+    format?: string
+    schemaVersion?: number
+    requiredFeatures?: unknown
+    source?: unknown
+  } | null
+  if (manifest?.format !== 'open-science-session' || manifest.schemaVersion !== 1)
+    throw new Error('Invalid extracted package manifest.')
+  const features = manifest.requiredFeatures === undefined ? [] : manifest.requiredFeatures
+  if (!Array.isArray(features) || !features.every((feature) => typeof feature === 'string'))
+    throw new Error('Invalid extracted package features.')
+  if (!features.includes(ATTACHMENT_FEATURE)) {
+    if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature)))
+      throw new Error('Invalid attachment feature declaration.')
+    return null
+  }
+  assertSupportedPackageFeatures(features)
+  if (!isAttachmentIdentity(manifest.source))
+    throw new Error('Invalid extracted package source identity.')
+  const { projectId, sessionId } = manifest.source
+  return {
+    extractedBaseUrl,
+    base: new URL('../attachment/', extractedBaseUrl).href,
+    features,
+    identity: { projectId, sessionId }
+  }
+}
+
+export async function discoverAttachments(
+  extractedBaseUrl: string,
+  signal: AbortSignal,
+  refresh = false
+) {
+  const result = await checkAttachmentDiscovery(extractedBaseUrl, signal, refresh)
+  return result === 'missing' ? null : result
+}
+
+export function attachmentUrl(base: string, name: string) {
+  return new URL(encodeURIComponent(name), base).href
+}
+
+type AttachmentSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
+
+export async function loadAttachmentIndex(
+  source: AttachmentSource,
+  signal: AbortSignal,
+  refresh = false
+) {
+  await waitForBrowserMock()
+  const response = await fetchReplayResponse(
+    attachmentUrl(source.base, 'attachment.json'),
+    signal,
+    refresh ? 'reload' : 'no-cache'
+  )
+  const index = parseAttachmentIndex(await readJson(response, 128 * 1024 ** 2), source.features)
+  assertSameAttachmentSession(index, source.identity)
+  return index
+}
+
+export class AttachmentMismatch extends Error {
+  constructor() {
+    super('Attachment size or SHA-256 does not match the index.')
+  }
+}
+
+export async function refreshAttachmentIndex(
+  source: AttachmentSource,
+  previous: AttachmentIndex | undefined,
+  signal: AbortSignal
+) {
+  const latest = await discoverAttachments(source.extractedBaseUrl, signal, true)
+  if (!latest) return null
+  assertSameAttachmentSession(latest.identity, source.identity)
+  const index = await loadAttachmentIndex(latest, signal, true)
+  assertSameAttachmentSession(index, previous)
+  return { source: latest, index }
+}
+
+export async function downloadAttachmentArchive(info: UseCasePackage, signal: AbortSignal) {
+  const [{ downloadPackage }, { readVerifiedPackage }] = await Promise.all([
+    import('./archive'),
+    import('./parse'),
+    waitForBrowserMock()
+  ])
+  signal.throwIfAborted()
+  const archive = await downloadPackage(
+    { ...info, url: info.importUrl ?? info.url },
+    () => {},
+    signal
+  )
+  return (await readVerifiedPackage(archive, signal)).attachments
+}
+
+export async function previewAttachmentBlob(
+  base: string,
+  file: AttachmentFile,
+  signal: AbortSignal,
+  refresh = false
+) {
+  if (file.size > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
+    throw new Error('Attachment is too large to preview.')
+  await waitForBrowserMock()
+  const response = await fetchReplayResponse(
+    attachmentUrl(base, file.name),
+    signal,
+    refresh ? 'reload' : undefined
+  )
+  if (!response.ok || !response.body)
+    throw new Error(`Attachment download HTTP ${response.status}.`)
+  const hash = new Sha256()
+  let size = 0
+  const stream = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength
+        if (size > file.size) throw new AttachmentMismatch()
+        hash.update(chunk)
+        controller.enqueue(chunk)
+      }
+    })
+  )
+  let blob: Blob
+  try {
+    blob = await new Response(stream).blob()
+  } catch (error) {
+    signal.throwIfAborted()
+    // Chromium can replace the transform's error when consuming a Response body.
+    if (size > file.size) throw new AttachmentMismatch()
+    throw error
+  }
+  signal.throwIfAborted()
+  if (size !== file.size || hash.hex() !== file.sha256) throw new AttachmentMismatch()
+  return blob
+}
+
+export async function previewAttachmentText(
+  base: string,
+  file: AttachmentFile,
+  signal: AbortSignal,
+  refresh = false
+) {
+  if (file.size > MAX_ATTACHMENT_PREVIEW_BYTES)
+    throw new Error('Attachment is too large to preview.')
+  const blob = await previewAttachmentBlob(base, file, signal, refresh)
+  const text = await blob.text()
+  signal.throwIfAborted()
+  return text
+}

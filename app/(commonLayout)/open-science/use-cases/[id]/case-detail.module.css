@@ -1,0 +1,49 @@
+.workspace {
+  width: calc(100% - 40px);
+  margin-inline: auto;
+}
+.title {
+  overflow-wrap: anywhere;
+}
+.workspace:has([data-case-detail-attachment-list]) > .title {
+  padding-bottom: 12px;
+}
+.body:has([data-case-detail-attachment-list]) {
+  margin-top: 16px;
+}
+/* A single column needs native panning and pinch zoom, with no resize gestures. */
+.body:not(:has([data-case-preview-column])) :where([data-group], [data-panel] > div) {
+  /* biome-ignore lint/complexity/noImportantStyles: the resizing library sets touch-action inline. */
+  touch-action: auto !important;
+}
+
+@media (min-width: 40rem) {
+  .workspace {
+    width: calc(100% - 80px);
+  }
+}
+@media (min-width: 64rem) {
+  .workspace {
+    width: min(90%, 1120px);
+    transition: width 180ms ease-out;
+  }
+  .body [data-case-preview-column] {
+    --preview-edge-gap: 8px;
+    position: sticky;
+    top: calc(var(--nav-h) + var(--preview-edge-gap));
+    align-self: flex-start;
+  }
+
+  .workspace:has([data-case-preview-column]) {
+    width: min(calc(100% - 2 * clamp(20px, 3vw, 40px)), 1440px);
+  }
+  .body:has([data-case-detail-attachment-list]) .cover {
+    max-width: 640px;
+    margin-inline: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace {
+    transition: none;
+  }
+}
