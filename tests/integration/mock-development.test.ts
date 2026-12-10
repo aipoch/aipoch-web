@@ -8,6 +8,7 @@ import {
   verifyCaseDetailAttachmentIdentity,
   verifyCaseDetailAttachmentJourney,
   verifyCaseDetailAttachmentRecovery,
+  verifyHtmlAttachmentNote,
   verifyNativeAttachmentJourney,
   verifyResizableCasePreview
 } from './use-case-detail-attachments-browser'
@@ -825,6 +826,10 @@ describe('mock development end to end', () => {
     }
   }
 
+  test('HTML attachment notes render verified local images and static markup on detail and replay', async () => {
+    await verifyHtmlAttachmentNote(web, api)
+  }, 120000)
+
   test('case detail selects the first previewable file without a note and leaves references inert', async () => {
     const setMode = (mode: string) =>
       fetch(`${api}/__mock/use-case-manifest`, { method: 'PUT', body: JSON.stringify({ mode }) })
@@ -958,7 +963,10 @@ describe('mock development end to end', () => {
 
         await page.getByRole('button', { name: 'Preview introduction.md', exact: true }).click()
         await page.getByRole('heading', { name: '表格质量验收' }).waitFor()
-        await page.getByRole('button', { name: '测量表', exact: true }).click()
+        await browserExpect(
+          page.getByRole('link', { name: '测量表', exact: true })
+        ).toHaveAttribute('href', /\/attachment-demo\/attachment\?file=/)
+        await page.getByRole('button', { name: `Preview ${filename}`, exact: true }).click()
         const value = mode === 'attachment-transition' ? 'A,18' : 'A,17'
         await browserExpect(page.locator('pre').filter({ hasText: value })).toBeVisible()
         if (mode === 'attachment-transition')

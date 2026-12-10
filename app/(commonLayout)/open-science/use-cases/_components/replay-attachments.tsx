@@ -1,7 +1,8 @@
 'use client'
 
 import { ChevronDown, Paperclip } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   AttachmentMismatch,
   assertSameAttachmentSession,
@@ -9,18 +10,24 @@ import {
   discoverAttachments,
   loadAttachmentIndex,
   MAX_ATTACHMENT_PREVIEW_BYTES,
+  previewAttachmentBlob,
   previewAttachmentText,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
-import type {
-  AttachmentFile,
-  AttachmentIndex,
-  ReplayAttachments as AttachmentSource
+import {
+  type AttachmentFile,
+  type AttachmentIndex,
+  type ReplayAttachments as AttachmentSource,
+  introductionName
 } from '@/lib/science-package/attachment-index'
 import { formatByteSize } from './artifact-preview'
-import { AttachmentMarkdown } from './attachment-markdown'
 import { attachmentFolderLabel } from './attachment-presentation'
 import { downloadFileBlob } from './file-download-link'
+
+const AttachmentNote = dynamic(
+  () => import('./attachment-note').then((module) => module.AttachmentNote),
+  { ssr: false, loading: () => <p role="status">Loading preview…</p> }
+)
 
 type ArchiveSource = Extract<AttachmentSource, { index: AttachmentIndex }>
 type ExtractedSource = Extract<AttachmentSource, { extractedBaseUrl: string }>
@@ -35,10 +42,13 @@ const kinds = { skill: 'Skill', connector: 'Connector', specialist: 'Specialist'
 const control =
   'rounded text-sm font-medium text-[#484a43] underline decoration-[#a7a89e] underline-offset-4 hover:text-[#10110f] focus-visible:outline-2 focus-visible:outline-offset-2'
 
-const canPreview = (file: AttachmentFile) =>
+const isHtmlNote = (file: AttachmentFile, index?: AttachmentIndex) =>
+  index?.introductionFormat === 'html' && file.name === introductionName(index)
+
+const canPreview = (file: AttachmentFile, index?: AttachmentIndex) =>
   !file.resource &&
   file.size <= MAX_ATTACHMENT_PREVIEW_BYTES &&
-  /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name)
+  (isHtmlNote(file, index) || /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name))
 
 async function discoverReplayAttachments(
   source: ExtractedSource,
@@ -50,7 +60,15 @@ async function discoverReplayAttachments(
   return current
 }
 
-function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () => void }) {
+function AttachmentList({
+  slug,
+  source,
+  onRemoved
+}: {
+  slug: string
+  source: Source
+  onRemoved?: () => void
+}) {
   const panelId = useId()
   const [open, setOpen] = useState(false)
   const [index, setIndex] = useState<AttachmentIndex | undefined>(
@@ -91,6 +109,16 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
     }
   }
 
+  const readNoteImage = useCallback(
+    async (file: AttachmentFile, signal: AbortSignal) => {
+      if ('base' in source) return previewAttachmentBlob(source.base, file, signal)
+      const blob = source.files[file.id]
+      if (!blob) throw new Error('The verified package is missing this image.')
+      return blob
+    },
+    [source]
+  )
+
   const download = (file: AttachmentFile) => {
     if ('base' in source) {
       const link = document.createElement('a')
@@ -121,7 +149,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
           }
           setIndex(updated.index)
           const replacement = updated.index.files.find(({ id }) => id === file.id)
-          if (!replacement || !canPreview(replacement)) throw error
+          if (!replacement || !canPreview(replacement, updated.index)) throw error
           current = replacement
           text = await previewAttachmentText(updated.source.base, current, controller.signal, true)
         }
@@ -142,7 +170,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-3">
-        {canPreview(file) ? (
+        {canPreview(file, index) ? (
           <button
             type="button"
             className={control}
@@ -256,14 +284,14 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
                     <p role="alert">
                       Could not verify or read this attachment. Try opening it again.
                     </p>
-                  ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
-                    <AttachmentMarkdown
+                  ) : isHtmlNote(preview.file, index) ||
+                    /\.(md|markdown)$/i.test(preview.file.name) ? (
+                    <AttachmentNote
+                      format={isHtmlNote(preview.file, index) ? 'html' : 'md'}
                       index={index}
+                      slug={slug}
                       text={preview.text}
-                      onFile={(file) => {
-                        if (canPreview(file)) void show(file)
-                        else download(file)
-                      }}
+                      readImage={readNoteImage}
                     />
                   ) : (
                     <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">
@@ -289,7 +317,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
   )
 }
 
-function ExtractedAttachments({ source }: { source: ExtractedSource }) {
+function ExtractedAttachments({ slug, source }: { slug: string; source: ExtractedSource }) {
   const [state, setState] = useState<CdnSource | 'error' | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -313,12 +341,14 @@ function ExtractedAttachments({ source }: { source: ExtractedSource }) {
         </button>
       </div>
     )
-  return state ? <AttachmentList source={state} onRemoved={() => setState(null)} /> : null
+  return state ? (
+    <AttachmentList slug={slug} source={state} onRemoved={() => setState(null)} />
+  ) : null
 }
 
-export function ReplayAttachments({ source }: { source: AttachmentSource }) {
+export function ReplayAttachments({ slug, source }: { slug: string; source: AttachmentSource }) {
   return 'index' in source ? (
-    <AttachmentList source={source} />
+    <AttachmentList slug={slug} source={source} />
   ) : (
     <ExtractedAttachments
       key={JSON.stringify([
@@ -326,6 +356,7 @@ export function ReplayAttachments({ source }: { source: AttachmentSource }) {
         source.identity.projectId,
         source.identity.sessionId
       ])}
+      slug={slug}
       source={source}
     />
   )

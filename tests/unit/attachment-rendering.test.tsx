@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { AttachmentMarkdown } from '@/app/(commonLayout)/open-science/use-cases/_components/attachment-markdown'
+import { AttachmentNote } from '@/app/(commonLayout)/open-science/use-cases/_components/attachment-note'
 import {
   attachmentFolderLabel,
   attachmentNote
@@ -28,15 +28,20 @@ const index: AttachmentIndex = {
   files: [file('data file.csv'), file('figure.png')]
 }
 
+const reader = {
+  slug: 'case / 雨',
+  readImage: async () => new Blob()
+}
+
 const markdown = (text: string) =>
-  renderToStaticMarkup(<AttachmentMarkdown index={index} text={text} onFile={() => {}} />)
+  renderToStaticMarkup(<AttachmentNote format="md" {...reader} index={index} text={text} />)
 
 test('a linked image provides a label for the outer link instead of nesting interactive elements', () => {
   const html = markdown(
     '[![Local plot](figure.png)](./data%20file.csv)\n\n[**![External plot](figure.png)**](HTTPS://example.com)'
   )
-  expect(html.match(/<button\b/g)).toHaveLength(1)
-  expect(html).toContain('>Local plot</button>')
+  expect(html.match(/<a\b/g)).toHaveLength(2)
+  expect(html).toContain('>Local plot</a>')
   expect(html).toContain('href="https://example.com/"')
   expect(html).toContain('<strong>External plot</strong></a>')
 })
@@ -45,30 +50,38 @@ test('a standalone image opens the indexed file while unsupported targets remain
   const html = markdown(
     '![Plot](figure.png)\n\n[Unknown](missing.txt)\n\n[Insecure](http://example.com)\n\n[Invalid](https://name@example.com)'
   )
-  expect(html.match(/<button\b/g)).toHaveLength(1)
-  expect(html).toContain('>Plot</button>')
-  expect(html).not.toContain('<a ')
+  expect(html.match(/<a\b/g)).toHaveLength(1)
+  expect(html).toContain('>Plot</a>')
+  expect(html).toContain('target="_blank" rel="noopener"')
+  expect(html).toContain(
+    '/open-science/use-cases/case%20%2F%20%E9%9B%A8/attachment?file=figure.png&amp;sha256=0000000000000000000000000000000000000000000000000000000000000000&amp;project=project&amp;session=session'
+  )
   expect(html).not.toContain('<img ')
 })
 
-test('only the root introduction.md is the package note', () => {
-  const attachment = file('attachment.md')
-  const intro = file('introduction.md')
-  expect(attachmentNote({ ...index, files: [attachment, intro] })).toBe(intro)
-  expect(attachmentNote({ ...index, files: [attachment] })).toBeUndefined()
+test('selects the package note format and defaults legacy indexes to Markdown', () => {
+  const markdown = file('introduction.md')
+  const html = file('introduction.html')
+  const files = [file('attachment.md'), markdown, html]
+  expect(attachmentNote({ ...index, files })).toBe(markdown)
+  expect(attachmentNote({ ...index, files, introductionFormat: 'html' })).toBe(html)
+  expect(
+    attachmentNote({ ...index, files: [markdown], introductionFormat: 'html' })
+  ).toBeUndefined()
 })
 
 test('a note can link to an ordinary attachment.md but cannot link to itself', () => {
   const files = [file('attachment.md'), file('introduction.md')]
   const html = renderToStaticMarkup(
-    <AttachmentMarkdown
+    <AttachmentNote
+      format="md"
       index={{ ...index, files }}
       text={'[Notes](./attachment.md) and [Introduction](./%69ntroduction.md)'}
-      onFile={() => {}}
+      {...reader}
     />
   )
-  expect(html.match(/<button\b/g)).toHaveLength(1)
-  expect(html).toContain('>Notes</button>')
+  expect(html.match(/<a\b/g)).toHaveLength(1)
+  expect(html).toContain('>Notes</a>')
 })
 
 test('distinguishes identically named folders even when parents follow children in the index', () => {
@@ -96,18 +109,51 @@ test('resolves native note destinations by filename or exact resource identity',
   const id = encodeURIComponent(resource.id)
   const text = [
     '[Data](./cafe%CC%81%20%231%25.csv)',
+    '[Bare](caf%C3%A9%20%231%25.csv)',
+    '[Attachment](attachment/caf%C3%A9%20%231%25.csv)',
+    '[Relative attachment](./attachment/caf%C3%A9%20%231%25.csv)',
+    '[Unknown traversal](../attachment/caf%C3%A9%20%231%25.csv)',
     `[Skill](./.resources/skill/${id})`,
     `[![Connector](icon.png)](./.resources/connector/${id})`,
     `[Unknown](./.resources/specialist/${id})`
   ].join('\n\n')
   const html = renderToStaticMarkup(
-    <AttachmentMarkdown index={fixture} text={text} onFile={() => {}} />
+    <AttachmentNote format="md" {...reader} index={fixture} text={text} />
   )
-  expect(html.match(/<button\b/g)).toHaveLength(2)
-  expect(html).toContain('>Data</button>')
-  expect(html).toContain('>Skill</button>')
+  expect(html.match(/<a\b/g)).toHaveLength(5)
+  for (const label of ['Data', 'Bare', 'Attachment', 'Relative attachment', 'Skill'])
+    expect(html).toContain(`>${label}</a>`)
+  expect(html.match(/file=caf%C3%A9\+%231%25.csv/g)).toHaveLength(4)
   expect(html).toContain('Reference only')
-  expect(html).not.toContain('href=')
+})
+
+test('Markdown anchors resolve within the note', () => {
+  const html = markdown('[Jump](#flow-rate)\n\n## Flow rate')
+  const headingId = html.match(/<h2 id="([^"]*)">Flow rate/)?.[1]
+  expect(headingId).toBeDefined()
+  expect(html).toContain(`<a href="#${headingId}">Jump</a>`)
+})
+
+test('GFM footnote references and back links use the same scoped IDs', () => {
+  const html = markdown('First[^來源]. Second[^來源].\n\n[^來源]: Field data.')
+  const footnote = html.match(/<li id="([^"]+)">/)?.[1]
+  const label = html.match(/<h2[^>]*id="([^"]+)">Footnotes/)?.[1]
+  expect(footnote).toMatch(/^attachment-note-.+-user-content-fn-來源$/)
+  expect(label).toMatch(/^attachment-note-.+-footnote-label$/)
+  const references = [...html.matchAll(/<a ([^>]*id="([^"]*fnref-來源[^"]*)"[^>]*)>/g)]
+  expect(references).toHaveLength(2)
+  for (const [, reference, id] of references) {
+    expect(reference).toContain(`href="#${encodeURIComponent(footnote ?? '')}"`)
+    expect(reference).toContain(`aria-describedby="${label}"`)
+    expect(html).toContain(`href="#${encodeURIComponent(id)}"`)
+  }
+})
+
+test('Markdown bounds the rendered node count for large notes', () => {
+  const html = markdown(`${'Block\n\n'.repeat(7_000)}After the node limit`)
+  expect(html).toContain('<p>Block</p>')
+  expect(html).not.toContain('After the node limit')
+  expect(html).toContain('Some note content could not be displayed.')
 })
 
 test('CSV retains only preview rows and counts the widest row across a million short rows', () => {

@@ -317,7 +317,11 @@ export default async function OpenScienceUseCaseIntroPage({ params }: PageProps)
 
             <div className={styles.body}>
               {useCase.package ? (
-                <CaseDetailAttachments key={useCase.slug} packageInfo={useCase.package}>
+                <CaseDetailAttachments
+                  key={useCase.slug}
+                  slug={useCase.slug}
+                  packageInfo={useCase.package}
+                >
                   {details}
                 </CaseDetailAttachments>
               ) : (

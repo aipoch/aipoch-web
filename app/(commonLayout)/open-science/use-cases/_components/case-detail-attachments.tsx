@@ -6,6 +6,7 @@ import { Toolbar } from 'radix-ui'
 import {
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -27,22 +28,24 @@ import {
   previewAttachmentBlob,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
-import type {
-  AttachmentFile,
-  AttachmentIndex,
-  ReplayAttachments
+import {
+  type AttachmentFile,
+  type AttachmentIndex,
+  introductionName,
+  type ReplayAttachments
 } from '@/lib/science-package/attachment-index'
 import type { UseCasePackage } from '@/lib/use-case-types'
 import { formatByteSize } from './artifact-preview'
 import { attachmentFolderLabel, attachmentNote } from './attachment-presentation'
+import { attachmentRasterMimeType } from './attachment-raster'
 import styles from './case-detail-attachments.module.css'
 import { extensionOf, type PreviewKind, previewKindFor } from './preview-kind'
 import { ResizableAttachmentList } from './resizable-attachment-list'
 
 const PreviewLoading = () => <p role="status">Loading preview…</p>
 
-const AttachmentMarkdown = dynamic(
-  () => import('./attachment-markdown').then((module) => module.AttachmentMarkdown),
+const AttachmentNote = dynamic(
+  () => import('./attachment-note').then((module) => module.AttachmentNote),
   { ssr: false, loading: PreviewLoading }
 )
 const FileTextContent = dynamic(
@@ -68,32 +71,24 @@ type Panel =
   | { status: 'image'; file: AttachmentFile; blob: Blob; mimeType: string }
   | { status: 'image-error'; file: AttachmentFile; blob: Blob }
 
-type AttachmentTextKind = Exclude<PreviewKind, 'image' | 'pdf'>
+type AttachmentTextKind = Exclude<PreviewKind, 'image' | 'pdf'> | 'html'
 type AttachmentPreview = { kind: AttachmentTextKind } | { kind: 'image'; mimeType: string }
-
-const rasterMimeTypes: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  bmp: 'image/bmp'
-}
 
 const resourceKinds = { skill: 'Skills', connector: 'Connectors', specialist: 'Specialists' }
 const resourceType = { skill: 'Skill', connector: 'Connector', specialist: 'Specialist' }
 
-function previewFor(file: AttachmentFile): AttachmentPreview | undefined {
+function previewFor(file: AttachmentFile, index?: AttachmentIndex): AttachmentPreview | undefined {
   if (file.resource) return
   // The preview classifier also accepts URL paths. Encode the raw index filename first.
   const name = encodeURIComponent(file.name)
   const extension = extensionOf(name)
-  const mimeType = rasterMimeTypes[extension]
+  const mimeType = attachmentRasterMimeType(file.name)
   if (typeof mimeType === 'string')
     return file.size <= MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES ? { kind: 'image', mimeType } : undefined
 
   if (file.size > MAX_ATTACHMENT_PREVIEW_BYTES) return
+  if (index?.introductionFormat === 'html' && file.name === introductionName(index))
+    return { kind: 'html' }
   const kind =
     extension === 'tsv' ? 'text' : (previewKindFor(name) ?? previewKindFor(name, file.mimeType))
   if (kind && kind !== 'image' && kind !== 'pdf') return { kind }
@@ -178,10 +173,12 @@ const subscribeDesktop = (notify: () => void) => {
 }
 
 function DetailAttachmentPanel({
+  slug,
   packageInfo,
   extractedBaseUrl,
   children
 }: {
+  slug: string
   packageInfo: UseCasePackage
   extractedBaseUrl?: string
   children: ReactNode
@@ -203,6 +200,16 @@ function DetailAttachmentPanel({
   })
   const [panel, setPanel] = useState<Panel>()
   const file = panel && 'file' in panel ? panel.file : undefined
+  const readNoteImage = useCallback(
+    async (file: AttachmentFile, signal: AbortSignal) => {
+      if (listing && 'source' in listing)
+        return previewAttachmentBlob(listing.source.base, file, signal)
+      const blob = listing?.files[file.id]
+      if (!blob) throw new Error('The verified package is missing this image.')
+      return blob
+    },
+    [listing]
+  )
 
   useEffect(() => {
     if (!extractedBaseUrl) return
@@ -239,7 +246,7 @@ function DetailAttachmentPanel({
 
     const read = async (refresh: boolean) => {
       signal.throwIfAborted()
-      const preview = previewFor(currentFile)
+      const preview = previewFor(currentFile, currentListing.index)
       if (!preview) {
         setPanel({ status: 'download-only', file: currentFile })
         return
@@ -563,14 +570,18 @@ function DetailAttachmentPanel({
           />
         )
       case 'text':
-        return panel.kind === 'markdown' && listing ? (
-          <div className={styles.markdown}>
-            <AttachmentMarkdown
-              index={listing.index}
-              text={panel.text}
-              onFile={(file) => select(file, true)}
-            />
-          </div>
+        return panel.kind === 'markdown' || panel.kind === 'html' ? (
+          listing ? (
+            <div className={styles.markdown}>
+              <AttachmentNote
+                format={panel.kind === 'html' ? 'html' : 'md'}
+                index={listing.index}
+                slug={slug}
+                text={panel.text}
+                readImage={readNoteImage}
+              />
+            </div>
+          ) : null
         ) : (
           <FileTextContent kind={panel.kind} name={panel.file.name} text={panel.text} />
         )
@@ -760,10 +771,12 @@ function DetailAttachmentPanel({
 }
 
 export function CaseDetailAttachments({
+  slug,
   packageInfo,
   extractedBaseUrl = packageInfo.extractedBaseUrl,
   children
 }: {
+  slug: string
   packageInfo: UseCasePackage
   extractedBaseUrl?: string
   children: ReactNode
@@ -777,6 +790,7 @@ export function CaseDetailAttachments({
         packageInfo.sha256,
         packageInfo.sizeBytes
       ])}
+      slug={slug}
       packageInfo={packageInfo}
       extractedBaseUrl={extractedBaseUrl}
     >
