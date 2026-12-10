@@ -709,7 +709,11 @@ export async function verifyNativeAttachmentJourney(
         route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
       )
     }
-    await page.goto(url, { waitUntil: 'domcontentloaded' })
+    const [discoveryResponse] = await Promise.all([
+      detail ? page.waitForResponse(`${base}extracted/manifest.json`) : undefined,
+      page.goto(url, { waitUntil: 'domcontentloaded' })
+    ])
+    if (discoveryResponse) expect(discoveryResponse.status()).toBe(archive ? 404 : 200)
     const consent = page.getByRole('button', { name: 'Reject non-essential' })
     if (await consent.isVisible()) await activate(consent)
 
