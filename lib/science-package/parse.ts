@@ -15,6 +15,9 @@ import {
   ATTACHMENT_FEATURE,
   ATTACHMENT_INDEX,
   ATTACHMENT_SUBFEATURES,
+  assertSameAttachmentSession,
+  assertSupportedPackageFeatures,
+  isAttachmentIdentity,
   parseAttachmentIndex
 } from './attachment-index'
 import { normalizeReviews, type ReviewRecords, reviewRecordsFrom } from './review-records'
@@ -142,21 +145,7 @@ const validateManifest = (manifest: Manifest) => {
     throw new Error('Invalid package manifest.')
   if (manifest.requiredFeatures !== undefined && !Array.isArray(manifest.requiredFeatures))
     throw new Error('Invalid package features.')
-  for (const feature of manifest.requiredFeatures ?? []) {
-    if (
-      ![
-        'literature',
-        'ro-crate',
-        'content-dedupe',
-        'research-film',
-        'log-evidence',
-        'compute-log-evidence',
-        ATTACHMENT_FEATURE,
-        ...ATTACHMENT_SUBFEATURES
-      ].includes(feature)
-    )
-      throw new Error(`Unsupported required feature: ${feature}`)
-  }
+  assertSupportedPackageFeatures(manifest.requiredFeatures ?? [])
   const paths = new Map<string, ManifestInventoryEntry>()
   const storageKeys = new Set<string>()
   for (const entry of manifest.inventory) {
@@ -235,15 +224,12 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     | Extract<NonNullable<UseCaseSession['attachments']>, { index: unknown }>
     | undefined
   if (features.includes(ATTACHMENT_FEATURE)) {
+    if (!isAttachmentIdentity(manifest.source)) throw new Error('Invalid package source identity.')
     const index = parseAttachmentIndex(
       await readJson(objects.get(ATTACHMENT_INDEX), ATTACHMENT_INDEX, signal),
       features
     )
-    if (
-      index.projectId !== manifest.source.projectId ||
-      index.sessionId !== manifest.source.sessionId
-    )
-      throw new Error('Attachment index belongs to a different session.')
+    assertSameAttachmentSession(index, manifest.source)
     inventoried.add(ATTACHMENT_INDEX)
     const files: Record<string, Blob> = {}
     for (const file of index.files) {

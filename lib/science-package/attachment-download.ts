@@ -5,11 +5,16 @@ import {
   ATTACHMENT_SUBFEATURES,
   type AttachmentFile,
   type AttachmentIndex,
+  assertSameAttachmentSession,
+  assertSupportedPackageFeatures,
+  isAttachmentIdentity,
   parseAttachmentIndex
 } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
+
+export { assertSameAttachmentSession } from './attachment-index'
 
 export const MAX_ATTACHMENT_PREVIEW_BYTES = 2 * 1024 ** 2
 export const MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES = 16 * 1024 ** 2
@@ -49,21 +54,27 @@ export async function checkAttachmentDiscovery(
     format?: string
     schemaVersion?: number
     requiredFeatures?: unknown
+    source?: unknown
   } | null
   if (manifest?.format !== 'open-science-session' || manifest.schemaVersion !== 1)
     throw new Error('Invalid extracted package manifest.')
   const features = manifest.requiredFeatures === undefined ? [] : manifest.requiredFeatures
-  if (!Array.isArray(features) || features.some((feature) => typeof feature !== 'string'))
+  if (!Array.isArray(features) || !features.every((feature) => typeof feature === 'string'))
     throw new Error('Invalid extracted package features.')
   if (!features.includes(ATTACHMENT_FEATURE)) {
     if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature)))
       throw new Error('Invalid attachment feature declaration.')
     return null
   }
+  assertSupportedPackageFeatures(features)
+  if (!isAttachmentIdentity(manifest.source))
+    throw new Error('Invalid extracted package source identity.')
+  const { projectId, sessionId } = manifest.source
   return {
     extractedBaseUrl,
     base: new URL('../attachment/', extractedBaseUrl).href,
-    features: features as string[]
+    features,
+    identity: { projectId, sessionId }
   }
 }
 
@@ -80,19 +91,22 @@ export function attachmentUrl(base: string, name: string) {
   return new URL(encodeURIComponent(name), base).href
 }
 
+type AttachmentSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
+
 export async function loadAttachmentIndex(
-  base: string,
-  features: string[],
+  source: AttachmentSource,
   signal: AbortSignal,
   refresh = false
 ) {
   await waitForBrowserMock()
   const response = await fetchReplayResponse(
-    attachmentUrl(base, 'attachment.json'),
+    attachmentUrl(source.base, 'attachment.json'),
     signal,
     refresh ? 'reload' : 'no-cache'
   )
-  return parseAttachmentIndex(await readJson(response, 128 * 1024 ** 2), features)
+  const index = parseAttachmentIndex(await readJson(response, 128 * 1024 ** 2), source.features)
+  assertSameAttachmentSession(index, source.identity)
+  return index
 }
 
 export class AttachmentMismatch extends Error {
@@ -102,23 +116,16 @@ export class AttachmentMismatch extends Error {
 }
 
 export async function refreshAttachmentIndex(
-  source: NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>,
+  source: AttachmentSource,
   previous: AttachmentIndex | undefined,
   signal: AbortSignal
 ) {
   const latest = await discoverAttachments(source.extractedBaseUrl, signal, true)
   if (!latest) return null
-  const index = await loadAttachmentIndex(latest.base, latest.features, signal, true)
+  assertSameAttachmentSession(latest.identity, source.identity)
+  const index = await loadAttachmentIndex(latest, signal, true)
   assertSameAttachmentSession(index, previous)
   return { source: latest, index }
-}
-
-export function assertSameAttachmentSession(index: AttachmentIndex, previous?: AttachmentIndex) {
-  if (
-    previous &&
-    (index.projectId !== previous.projectId || index.sessionId !== previous.sessionId)
-  )
-    throw new Error('Attachment index belongs to a different session.')
 }
 
 export async function downloadAttachmentArchive(info: UseCasePackage, signal: AbortSignal) {

@@ -348,12 +348,14 @@ function DetailAttachmentPanel({
           ? await checkAttachmentDiscovery(extractedBaseUrl, signal, refresh)
           : discovery
       signal.throwIfAborted()
+      if (source && typeof source !== 'string' && discovery && typeof discovery !== 'string')
+        assertSameAttachmentSession(source.identity, discovery.identity)
       setDiscovery(source)
       if (!source || source === 'missing') {
         setPanel(source === 'missing' ? { status: 'list-error', file } : { status: 'empty' })
         return
       }
-      const index = await loadAttachmentIndex(source.base, source.features, signal, refresh)
+      const index = await loadAttachmentIndex(source, signal, refresh)
       signal.throwIfAborted()
       await showListing({ source, index }, signal, file)
     } catch {

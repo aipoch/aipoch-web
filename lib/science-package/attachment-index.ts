@@ -1,9 +1,28 @@
 export const ATTACHMENT_INDEX = 'attachment/attachment.json'
 export const ATTACHMENT_FEATURE = 'attachment'
+export const PACKAGE_NOTE_FILENAME = 'introduction.md'
 const RESOURCE_FEATURE = 'attachment-resources-v1'
 const FOLDER_FEATURE = 'attachment-folders-v1'
 const CAPACITY_FEATURE = 'attachment-capacity-v1'
 export const ATTACHMENT_SUBFEATURES = [RESOURCE_FEATURE, FOLDER_FEATURE, CAPACITY_FEATURE]
+
+const REPLAY_PACKAGE_FEATURES = new Set([
+  'literature',
+  'ro-crate',
+  'content-dedupe',
+  'research-film',
+  'log-evidence',
+  'compute-log-evidence',
+  ATTACHMENT_FEATURE,
+  ...ATTACHMENT_SUBFEATURES
+])
+
+export const assertSupportedPackageFeatures = (features: readonly string[]) => {
+  for (const feature of features) {
+    if (!REPLAY_PACKAGE_FEATURES.has(feature))
+      throw new Error(`Unsupported required feature: ${feature}`)
+  }
+}
 
 const RESOURCE_LIMIT = 50
 const LEGACY_FILE_LIMIT = 50
@@ -31,10 +50,13 @@ export interface AttachmentFile {
   updatedAt?: string
 }
 
-export interface AttachmentIndex {
-  schemaVersion: 1
+export interface AttachmentIdentity {
   projectId: string
   sessionId: string
+}
+
+export interface AttachmentIndex extends AttachmentIdentity {
+  schemaVersion: 1
   revision: number
   categories: { id: string; name: string; createdAt: string; parentId?: string }[]
   files: AttachmentFile[]
@@ -42,42 +64,73 @@ export interface AttachmentIndex {
 }
 
 export type ReplayAttachments =
-  | { extractedBaseUrl: string }
+  | { extractedBaseUrl: string; identity: AttachmentIdentity }
   | { index: AttachmentIndex; files: Record<string, Blob> }
 
 const keyFor = (name: string) => name.normalize('NFC').toLowerCase()
-export const isAttachmentName = (value: unknown): value is string => {
-  if (typeof value !== 'string') return false
-  const name = value.normalize('NFC')
+const utf8 = new TextEncoder()
+
+export const isAttachmentName = (name: unknown): name is string => {
+  if (typeof name !== 'string') return false
+  const key = name.toLowerCase()
   return (
     !!name &&
+    name === name.normalize('NFC') &&
     name.isWellFormed() &&
     !name.startsWith('.') &&
     !/[. ]$/.test(name) &&
     !/[<>:"/\\|?*\p{Cc}]/u.test(name) &&
     !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name) &&
-    new TextEncoder().encode(name).length <= 255 &&
-    name.toLowerCase() !== 'attachment.json'
+    utf8.encode(name).length <= 255 &&
+    key !== 'attachment.json' &&
+    (key !== PACKAGE_NOTE_FILENAME || name === PACKAGE_NOTE_FILENAME)
   )
 }
 
 const string = (value: unknown): value is string => typeof value === 'string' && !!value
-const timestamp = (value: unknown) =>
-  string(value) &&
-  /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(value) &&
-  Number.isFinite(Date.parse(value))
+
+export const isAttachmentIdentity = (value: unknown): value is AttachmentIdentity => {
+  const identity = value as Partial<AttachmentIdentity> | null | undefined
+  const validId = (id: unknown) => string(id) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id)
+  return validId(identity?.projectId) && validId(identity?.sessionId)
+}
+
+export const assertSameAttachmentSession = (
+  identity: AttachmentIdentity,
+  expected?: AttachmentIdentity
+) => {
+  if (
+    expected &&
+    (identity.projectId !== expected.projectId || identity.sessionId !== expected.sessionId)
+  )
+    throw new Error('Attachment index belongs to a different session.')
+}
+
+const timestamp = (value: unknown) => {
+  if (
+    !string(value) ||
+    !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(
+      value
+    )
+  )
+    return false
+
+  const date = value.slice(0, 10)
+  const midnight = new Date(`${date}T00:00:00Z`)
+  // Date can roll an invalid day into the next month.
+  return Number.isFinite(midnight.getTime()) && midnight.toISOString().startsWith(date)
+}
 const categoryId = (value: unknown) => string(value) && /^cat_[a-zA-Z0-9-]+$/.test(value)
 const unique = (values: string[]) => new Set(values).size === values.length
 const digest = (value: unknown) => string(value) && /^[a-f0-9]{64}$/.test(value)
+const resourceText = (value: unknown) => typeof value === 'string' && /^.{1,512}$/su.test(value)
 const resource = (value: AttachmentResource) =>
   !!value &&
   typeof value === 'object' &&
   Object.keys(value).length === 3 &&
   ['skill', 'connector', 'specialist'].includes(value.kind) &&
-  string(value.id) &&
-  value.id.length <= 512 &&
-  string(value.name) &&
-  value.name.length <= 512
+  resourceText(value.id) &&
+  resourceText(value.name)
 
 const validFolders = (categories: AttachmentIndex['categories']) => {
   const byId = new Map(categories.map((category) => [category.id, category]))
@@ -96,9 +149,6 @@ const validFolders = (categories: AttachmentIndex['categories']) => {
     })
   )
 }
-
-const isRootNote = (file: AttachmentFile, name: string) =>
-  file.name === name && file.categoryId === null && file.resource === undefined
 
 /** The desktop v1 index is independent of the main package inventory. */
 export const parseAttachmentIndex = (value: unknown, features: readonly string[]) => {
@@ -154,6 +204,8 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
         (file.updatedAt === undefined || timestamp(file.updatedAt)) &&
         (file.categoryId === null || categories.has(file.categoryId)) &&
         (file.resource === undefined || (resource(file.resource) && file.categoryId === null)) &&
+        (file.name !== PACKAGE_NOTE_FILENAME ||
+          (file.categoryId === null && file.resource === undefined)) &&
         (file.wholeSpecialistPackage === undefined ||
           (file.wholeSpecialistPackage === true && file.resource?.kind === 'specialist'))
     ) ||
@@ -178,13 +230,5 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
   if (hasExtendedCapacity !== features.includes(CAPACITY_FEATURE))
     throw new Error('Invalid attachment capacity declaration.')
 
-  // Previously published packages used this note and may have decomposed object keys.
-  if (!index.files.some((file) => isRootNote(file, 'attachment.md'))) {
-    const note = index.files.find(({ name }) => keyFor(name) === 'introduction.md')
-    if (note && !isRootNote(note, 'introduction.md'))
-      throw new Error('Invalid attachment index note.')
-    if (index.files.some(({ name }) => name !== name.normalize('NFC')))
-      throw new Error('Invalid attachment index filename normalization.')
-  }
   return index
 }

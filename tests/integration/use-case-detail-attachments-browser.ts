@@ -17,7 +17,8 @@ const legacyTitle = 'Legacy research'
 const observations = 'Station A: 18 mm rain, 42 cubic metres per second.'
 const fileName = {
   index: 'attachment.json',
-  note: 'attachment.md',
+  note: 'introduction.md',
+  ordinaryMarkdown: 'attachment.md',
   text: 'station-observations.txt',
   image: 'river-discharge.png',
   archive: 'rainfall.science'
@@ -183,6 +184,11 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     await expect(root).toHaveAttribute('data-attachment-expanded', 'true')
     await expect(banner).toHaveAttribute('aria-expanded', 'true')
     await expect(file(fileName.note)).toHaveAttribute('aria-pressed', 'true')
+    const ordinaryMarkdown = page
+      .getByRole('heading', { name: 'Files', exact: true })
+      .locator('..')
+      .getByRole('button', { name: fileName.ordinaryMarkdown, exact: true })
+    await expect(ordinaryMarkdown).toHaveAttribute('aria-pressed', 'false')
     expect(network.assets()).toEqual([
       `attachment/${fileName.index}`,
       `attachment/${fileName.note}`
@@ -490,6 +496,34 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     await expect(panel.getByText(observations, { exact: true })).toBeVisible()
     await context.unroute(indexUrl)
 
+    // A root file with the former name still belongs in Files when the introduction is absent.
+    await context.route(indexUrl, async (route) => {
+      const response = await route.fetch()
+      const index = await response.json()
+      await route.fulfill({
+        response,
+        json: {
+          ...index,
+          files: index.files.filter((file: { name: string }) => file.name !== fileName.note)
+        }
+      })
+    })
+    const ordinaryMarkdown = page
+      .getByRole('heading', { name: 'Files', exact: true })
+      .locator('..')
+      .getByRole('button', { name: fileName.ordinaryMarkdown, exact: true })
+    const supplementalNotes = panel.getByRole('heading', {
+      name: 'Supplementary field notes',
+      exact: true
+    })
+    await page.reload()
+    await activate(banner)
+    await expect(panel.getByText(observations, { exact: true })).toBeVisible()
+    await expect(ordinaryMarkdown).toHaveAttribute('aria-pressed', 'false')
+    await activate(ordinaryMarkdown)
+    await expect(supplementalNotes).toBeVisible()
+    await context.unroute(indexUrl)
+
     await context.route(network.discovery, (route) => status(route, 403))
     await page.reload()
     await expect(banner).toHaveAttribute('aria-expanded', 'false')
@@ -506,6 +540,10 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     expect(network.assets()).toEqual(assetsBeforeFallback)
     expect(await packagesServed(api)).toBe(packageCount + 1)
     await capture(page, profile, '15-whole-package-fallback', note)
+    await activate(ordinaryMarkdown)
+    await expect(supplementalNotes).toBeVisible()
+    expect(network.assets()).toEqual(assetsBeforeFallback)
+    expect(await packagesServed(api)).toBe(packageCount + 1)
 
     const legacyPath = `${galleryPath}/legacy`
     const legacyBase = `${api}/use-case-manifest/legacy/`
@@ -803,4 +841,49 @@ export async function verifyNativeAttachmentJourney(
     expect(await packagesServed(api)).toBe(packageCount + Number(archive))
     await expect(page).toHaveURL(url)
   })
+}
+
+export async function verifyCaseDetailAttachmentIdentity(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context) => {
+      const page = await context.newPage()
+      const base = `${api}/use-case-manifest/rainfall/`
+      const discovery = `${base}extracted/manifest.json`
+      const index = `${base}attachment/attachment.json`
+      await context.route(index, (route) =>
+        route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
+      )
+      await page.goto(`${web}${detailPath}`)
+      await page.getByRole('button', { name: 'Session package attachments', exact: true }).click()
+      const panel = page.getByRole('region', { name: 'Attachment preview' })
+      const alert = panel.getByRole('alert')
+      const retry = panel.getByRole('button', { name: 'Retry', exact: true })
+      await expect(alert).toContainText('Could not load the attachment list')
+      await context.unroute(index)
+
+      let fetchedReplacement = false
+      await context.route(index, async (route) => {
+        fetchedReplacement = true
+        const response = await route.fetch()
+        await route.fulfill({ response, json: { ...(await response.json()), sessionId: 'other' } })
+      })
+      await context.route(discovery, async (route) => {
+        const response = await route.fetch()
+        const manifest = await response.json()
+        manifest.source.sessionId = 'other'
+        await route.fulfill({ response, json: manifest })
+      })
+      await Promise.all([page.waitForResponse(discovery), retry.click()])
+      await expect(alert).toContainText('Could not load the attachment list')
+      expect(fetchedReplacement).toBe(false)
+
+      await context.unroute(discovery)
+      await context.unroute(index)
+      await retry.click()
+      await expect(panel.getByRole('heading', { name: 'Monitoring stations' })).toBeVisible()
+    },
+    ['desktop']
+  )
 }

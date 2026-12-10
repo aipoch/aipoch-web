@@ -3,7 +3,11 @@
 import { createContext, type ReactNode, useContext } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
+import {
+  type AttachmentFile,
+  type AttachmentIndex,
+  PACKAGE_NOTE_FILENAME
+} from '@/lib/science-package/attachment-index'
 
 const InsideLink = createContext(false)
 
@@ -35,7 +39,8 @@ export function AttachmentMarkdown({
     try {
       if (segments.length === 1) {
         const name = decodeURIComponent(segments[0]).normalize('NFC')
-        return { file: index.files.find((file) => file.name.normalize('NFC') === name) }
+        if (name === PACKAGE_NOTE_FILENAME) return {}
+        return { file: index.files.find((file) => file.name === name) }
       }
       if (segments.length === 3 && segments[0] === '.resources') {
         const [, kind, encodedId] = segments

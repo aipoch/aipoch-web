@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect as browserExpect, chromium, devices, type Page } from '@playwright/test'
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
 import {
+  verifyCaseDetailAttachmentIdentity,
   verifyCaseDetailAttachmentJourney,
   verifyCaseDetailAttachmentRecovery,
   verifyNativeAttachmentJourney,
@@ -812,6 +813,10 @@ describe('mock development end to end', () => {
     await verifyCaseDetailAttachmentRecovery(web, api)
   }, 120000)
 
+  test('case detail attachments keep the discovered session across index retries', async () => {
+    await verifyCaseDetailAttachmentIdentity(web, api)
+  }, 60000)
+
   for (const surface of ['detail', 'replay'] as const) {
     for (const source of ['extracted', 'archive'] as const) {
       test(`native #4874 attachments render on ${surface} through the ${source} path`, async () => {
@@ -841,7 +846,7 @@ describe('mock development end to end', () => {
           response: upstream,
           json: {
             ...index,
-            files: index.files.filter((file: { name: string }) => file.name !== 'attachment.md')
+            files: index.files.filter((file: { name: string }) => file.name !== 'introduction.md')
           }
         })
       })
@@ -855,6 +860,10 @@ describe('mock development end to end', () => {
       await open.click()
       await browserExpect(preview.getByRole('table')).toBeVisible()
       await browserExpect(preview.getByRole('heading')).toContainText(csvName)
+      const skills = page.getByRole('heading', { name: 'Skills', exact: true }).locator('..')
+      await browserExpect(
+        skills.getByRole('button', { name: 'attachment.md', exact: true })
+      ).toHaveAttribute('aria-pressed', 'false')
       expect(assets).toEqual(['attachment.json', encodeURIComponent(csvName)])
 
       await page.context().unroute(indexUrl)
@@ -947,7 +956,7 @@ describe('mock development end to end', () => {
         expect(await reference.getByRole('button').count()).toBe(0)
         expect(requests).toEqual(mode === 'attachment-archive' ? [] : [`${prefix}attachment.json`])
 
-        await page.getByRole('button', { name: 'Preview attachment.md', exact: true }).click()
+        await page.getByRole('button', { name: 'Preview introduction.md', exact: true }).click()
         await page.getByRole('heading', { name: '表格质量验收' }).waitFor()
         await page.getByRole('button', { name: '测量表', exact: true }).click()
         const value = mode === 'attachment-transition' ? 'A,18' : 'A,17'
@@ -955,13 +964,13 @@ describe('mock development end to end', () => {
         if (mode === 'attachment-transition')
           expect(requests).toEqual([
             `${prefix}attachment.json`,
-            `${prefix}attachment.md`,
+            `${prefix}introduction.md`,
             csv,
             `${prefix}attachment.json`,
             csv
           ])
         if (mode === 'attachment-cdn')
-          expect(requests).toEqual([`${prefix}attachment.json`, `${prefix}attachment.md`, csv])
+          expect(requests).toEqual([`${prefix}attachment.json`, `${prefix}introduction.md`, csv])
         if (mode === 'attachment-archive') expect(requests).toEqual([])
 
         const row = page.getByRole('listitem').filter({ hasText: filename })
@@ -979,6 +988,29 @@ describe('mock development end to end', () => {
         if (!local) throw new Error('No local browser download')
         expect(await Bun.file(local).text()).toContain(value)
         await saved.delete()
+
+        const skill = page
+          .getByRole('heading', { name: 'Skill', exact: true })
+          .locator('..')
+          .getByRole('listitem')
+          .filter({ hasText: 'attachment.md' })
+        await browserExpect(skill).toContainText('audit-table')
+        await browserExpect(
+          skill.getByRole('button', { name: 'Preview attachment.md' })
+        ).toHaveCount(0)
+        const [resource] = await Promise.all([
+          page.waitForEvent('download'),
+          skill
+            .getByRole(mode === 'attachment-archive' ? 'button' : 'link', {
+              name: 'Download attachment.md',
+              exact: true
+            })
+            .click()
+        ])
+        expect(resource.suggestedFilename()).toBe('attachment.md')
+        expect(await Bun.file(await resource.path()).text()).toContain('name: audit-table')
+        await resource.delete()
+
         await browserExpect(
           page.getByRole('link', { name: 'Download research package' })
         ).toHaveAttribute('href', /attachment-demo\.science$/)

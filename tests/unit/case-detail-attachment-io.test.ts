@@ -18,10 +18,12 @@ import { scienceAttachmentSample } from '../../mocks/fixtures/science-attachment
 import { packScience } from '../../mocks/fixtures/science-package'
 
 const extractedBaseUrl = 'https://example.test/case/extracted/'
+const identity = { projectId: 'project', sessionId: 'session' }
 const source = {
   extractedBaseUrl,
   base: new URL('../attachment/', extractedBaseUrl).href,
-  features: ['attachment']
+  features: ['attachment'],
+  identity
 }
 const imageBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
@@ -37,8 +39,7 @@ const file: AttachmentFile = {
 }
 const index: AttachmentIndex = {
   schemaVersion: 1,
-  projectId: 'project',
-  sessionId: 'session',
+  ...identity,
   revision: 1,
   categories: [],
   files: [file]
@@ -47,7 +48,8 @@ const manifest = () =>
   Response.json({
     format: 'open-science-session',
     schemaVersion: 1,
-    requiredFeatures: source.features
+    requiredFeatures: source.features,
+    source: identity
   })
 
 test('discovery requests only the extracted manifest', async () => {
@@ -238,7 +240,9 @@ test('explicit archive fallback verifies published archive size, digest, and att
     downloadAttachmentArchive(expected, signal)
   try {
     const result = await read()
-    expect(result?.index.files.some(({ name }) => name === 'attachment.md')).toBe(true)
+    expect(result?.index.files.find(({ name }) => name === 'introduction.md')).toMatchObject({
+      categoryId: null
+    })
     expect(fetch.mock.calls[0][0]).toBe(info.importUrl)
     fetch.mockResolvedValue(new Response(archive))
     await expect(read({ ...info, sha256: '0'.repeat(64) })).rejects.toThrow(/SHA-256 verification/)

@@ -1,11 +1,7 @@
-import type { AttachmentIndex } from '@/lib/science-package/attachment-index'
+import { type AttachmentIndex, PACKAGE_NOTE_FILENAME } from '@/lib/science-package/attachment-index'
 
 export function attachmentNote(index: AttachmentIndex) {
-  const rootFiles = index.files.filter((file) => file.categoryId === null && !file.resource)
-  return (
-    rootFiles.find((file) => file.name === 'introduction.md') ??
-    rootFiles.find((file) => file.name === 'attachment.md')
-  )
+  return index.files.find((file) => file.name === PACKAGE_NOTE_FILENAME)
 }
 
 export function attachmentFolderLabel(
@@ -21,5 +17,6 @@ export function attachmentFolderLabel(
     names.unshift(parent.name)
     parentId = parent.parentId
   }
-  return names.join(' / ')
+  // A slash can also appear literally inside a category name.
+  return names.map((name) => (/[/"]/u.test(name) ? JSON.stringify(name) : name)).join(' / ')
 }

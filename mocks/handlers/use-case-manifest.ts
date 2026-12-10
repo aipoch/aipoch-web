@@ -211,9 +211,12 @@ export const useCaseManifestHandlers = (origin: string) => {
           const name = key.slice('extracted/'.length)
           if (name === 'session.json' && mode.endsWith('-archive'))
             return new HttpResponse(null, { status: 404 })
-          if (name === 'manifest.json' && mode === 'attachment-removed')
-            return HttpResponse.json({ format: 'open-science-session', schemaVersion: 1 })
           const file = sample.files.get(name)
+          if (file && name === 'manifest.json' && mode === 'attachment-removed') {
+            const manifest = JSON.parse(file.toString('utf8'))
+            delete manifest.requiredFeatures
+            return HttpResponse.json(manifest)
+          }
           if (file) return fileResponse(file, { 'Content-Type': 'application/json' })
         }
         if (key.startsWith('attachment/')) {

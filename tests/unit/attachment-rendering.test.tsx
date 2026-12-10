@@ -51,14 +51,24 @@ test('a standalone image opens the indexed file while unsupported targets remain
   expect(html).not.toContain('<img ')
 })
 
-test('identifies the current and legacy notes without hiding a regular file with the old name', () => {
-  const oldNote = file('attachment.md')
-  const newNote = file('introduction.md')
-  expect(attachmentNote({ ...index, files: [oldNote, newNote] })).toBe(newNote)
-  expect(attachmentNote({ ...index, files: [oldNote] })).toBe(oldNote)
-  expect(
-    attachmentNote({ ...index, files: [{ ...oldNote, categoryId: 'cat_child' }] })
-  ).toBeUndefined()
+test('only the root introduction.md is the package note', () => {
+  const attachment = file('attachment.md')
+  const intro = file('introduction.md')
+  expect(attachmentNote({ ...index, files: [attachment, intro] })).toBe(intro)
+  expect(attachmentNote({ ...index, files: [attachment] })).toBeUndefined()
+})
+
+test('a note can link to an ordinary attachment.md but cannot link to itself', () => {
+  const files = [file('attachment.md'), file('introduction.md')]
+  const html = renderToStaticMarkup(
+    <AttachmentMarkdown
+      index={{ ...index, files }}
+      text={'[Notes](./attachment.md) and [Introduction](./%69ntroduction.md)'}
+      onFile={() => {}}
+    />
+  )
+  expect(html.match(/<button\b/g)).toHaveLength(1)
+  expect(html).toContain('>Notes</button>')
 })
 
 test('distinguishes identically named folders even when parents follow children in the index', () => {
@@ -70,6 +80,8 @@ test('distinguishes identically named folders even when parents follow children 
   ]
   expect(attachmentFolderLabel(categories, categories[0])).toBe('North / Data')
   expect(attachmentFolderLabel(categories, categories[1])).toBe('South / Data')
+  const literal = { ...categories[2], name: 'North / Data' }
+  expect(attachmentFolderLabel([literal], literal)).toBe('"North / Data"')
 })
 
 test('resolves native note destinations by filename or exact resource identity', () => {

@@ -4,6 +4,7 @@ import { ChevronDown, Paperclip } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   AttachmentMismatch,
+  assertSameAttachmentSession,
   attachmentUrl,
   discoverAttachments,
   loadAttachmentIndex,
@@ -22,6 +23,7 @@ import { attachmentFolderLabel } from './attachment-presentation'
 import { downloadFileBlob } from './file-download-link'
 
 type ArchiveSource = Extract<AttachmentSource, { index: AttachmentIndex }>
+type ExtractedSource = Extract<AttachmentSource, { extractedBaseUrl: string }>
 type CdnSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
 type Source = ArchiveSource | CdnSource
 type Preview =
@@ -37,6 +39,16 @@ const canPreview = (file: AttachmentFile) =>
   !file.resource &&
   file.size <= MAX_ATTACHMENT_PREVIEW_BYTES &&
   /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name)
+
+async function discoverReplayAttachments(
+  source: ExtractedSource,
+  signal: AbortSignal,
+  refresh = false
+) {
+  const current = await discoverAttachments(source.extractedBaseUrl, signal, refresh)
+  if (current) assertSameAttachmentSession(current.identity, source.identity)
+  return current
+}
 
 function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () => void }) {
   const panelId = useId()
@@ -57,7 +69,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
   )
 
   const refreshSource = async (source: CdnSource, signal: AbortSignal) => {
-    const current = await discoverAttachments(source.extractedBaseUrl, signal, true)
+    const current = await discoverReplayAttachments(source, signal, true)
     if (!current && !signal.aborted) onRemoved?.()
     return current
   }
@@ -70,12 +82,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
     try {
       const current = refresh ? await refreshSource(source, controller.signal) : source
       if (!current) return
-      const loaded = await loadAttachmentIndex(
-        current.base,
-        current.features,
-        controller.signal,
-        refresh
-      )
+      const loaded = await loadAttachmentIndex(current, controller.signal, refresh)
       if (!controller.signal.aborted) setIndex(loaded)
     } catch {
       if (!controller.signal.aborted) setIndexFailed(true)
@@ -198,18 +205,17 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
                   .filter(({ categoryId, resource }) => categoryId === null && !resource)
                   .map(fileRow)}
               </ul>
-              {index.categories.map((category) => (
-                <div key={category.id} className="mt-3">
-                  <h3 className="font-semibold">
-                    {attachmentFolderLabel(index.categories, category)}
-                  </h3>
-                  <ul className="divide-y divide-[#edede8]">
-                    {index.files
-                      .filter(({ categoryId }) => categoryId === category.id)
-                      .map(fileRow)}
-                  </ul>
-                </div>
-              ))}
+              {index.categories.map((category) => {
+                const files = index.files.filter(({ categoryId }) => categoryId === category.id)
+                return files.length ? (
+                  <div key={category.id} className="mt-3">
+                    <h3 className="font-semibold">
+                      {attachmentFolderLabel(index.categories, category)}
+                    </h3>
+                    <ul className="divide-y divide-[#edede8]">{files.map(fileRow)}</ul>
+                  </div>
+                ) : null
+              })}
               {(['skill', 'connector', 'specialist'] as const).map((kind) => {
                 const files = index.files.filter(({ resource }) => resource?.kind === kind)
                 const references =
@@ -283,13 +289,12 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
   )
 }
 
-function ExtractedAttachments({ base }: { base: string }) {
+function ExtractedAttachments({ source }: { source: ExtractedSource }) {
   const [state, setState] = useState<CdnSource | 'error' | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    void attempt
     const controller = new AbortController()
-    discoverAttachments(base, controller.signal).then(
+    discoverReplayAttachments(source, controller.signal, attempt > 0).then(
       (source) => {
         if (!controller.signal.aborted) setState(source)
       },
@@ -298,7 +303,7 @@ function ExtractedAttachments({ base }: { base: string }) {
       }
     )
     return () => controller.abort()
-  }, [base, attempt])
+  }, [source, attempt])
   if (state === 'error')
     return (
       <div className="mx-auto max-w-4xl px-4 pt-5 text-sm md:px-6" role="alert">
@@ -315,6 +320,13 @@ export function ReplayAttachments({ source }: { source: AttachmentSource }) {
   return 'index' in source ? (
     <AttachmentList source={source} />
   ) : (
-    <ExtractedAttachments key={source.extractedBaseUrl} base={source.extractedBaseUrl} />
+    <ExtractedAttachments
+      key={JSON.stringify([
+        source.extractedBaseUrl,
+        source.identity.projectId,
+        source.identity.sessionId
+      ])}
+      source={source}
+    />
   )
 }
