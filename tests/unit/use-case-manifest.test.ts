@@ -67,6 +67,17 @@ describe('use-case manifest normalization', () => {
     ).toThrow('catalog_name')
   })
 
+  test('keeps a published Lab without a cover in the normalized catalog', () => {
+    const { cover: _cover, ...item } = manifest[0]
+    const revision = 'a'.repeat(40)
+    const [entry] = parseUseCaseManifest([{ ...item, experience: { revision } }, manifest[1]], url)
+    expect(entry.slug).toBe(item.name)
+    expect(entry.preview).toBeUndefined()
+    expect(entry.labManifestUrl).toBe(
+      `https://objects.example.test/cases/${item.name}/experience/${revision}/lab.json`
+    )
+  })
+
   test('uses the case name and encodes the file name as one URL segment', () => {
     const [entry] = parseUseCaseManifest(
       [{ ...manifest[0], cover: { ...manifest[0].cover, file_name: '图 #1?100%.png' } }],
@@ -311,6 +322,7 @@ describe('use-case manifest cache', () => {
     const fetcher = mock()
       .mockImplementationOnce(() => first.promise)
       .mockImplementationOnce(() => next.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
     globalThis.fetch = fetcher as unknown as typeof fetch
     const cache = createUseCaseManifestCache(url)
     const tasks: Array<() => Promise<void>> = []
@@ -324,18 +336,93 @@ describe('use-case manifest cache', () => {
     expect(tasks).toHaveLength(0)
     expect(await cache.read(schedule)).toBe(original)
     expect(await cache.read(schedule)).toBe(original)
+    expect(tasks).toHaveLength(1)
     expect(fetcher).toHaveBeenCalledTimes(1)
-    const refreshes = tasks.splice(0).map((task) => task())
+    const refresh = tasks[0]()
+    const finished = mock(() => {})
+    void refresh.then(finished)
+    expect(await cache.read(schedule)).toBe(original)
+    expect(tasks).toHaveLength(1)
+    expect(finished).not.toHaveBeenCalled()
     expect(fetcher).toHaveBeenCalledTimes(2)
     expect(fetcher.mock.calls[1][1]).toMatchObject({
       cache: 'no-store',
       headers: { 'If-None-Match': '"v1"' }
     })
     next.resolve(body('"v2"', [{ ...manifest[0], title: 'Updated title' }]))
-    await Promise.all(refreshes)
+    await refresh
     const updated = await cache.read(schedule)
     expect(updated[0].title).toBe('Updated title')
     expect(original[0].title).toBe(manifest[0].title)
+    await tasks[1]()
+  })
+
+  test('shares pending reads across returning to a source and releases each source separately', async () => {
+    const sourceA = `${url}?source=a`
+    const sourceB = `${url}?source=b`
+    const firstA = deferred()
+    const refreshA = deferred()
+    const fetcher = mock()
+      .mockImplementationOnce(() => firstA.promise)
+      .mockResolvedValueOnce(body('"b"'))
+      .mockImplementationOnce(() => refreshA.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    globalThis.fetch = fetcher as unknown as typeof fetch
+    const tasks: Array<() => Promise<void>> = []
+    const schedule = (task: () => Promise<void>) => tasks.push(task)
+    const first = createUseCaseManifestCache(sourceA)
+    const firstRead = first.read(schedule)
+    const other = createUseCaseManifestCache(sourceB)
+    const otherEntries = await other.read(schedule)
+    const returning = createUseCaseManifestCache(sourceA)
+    const returningRead = returning.read(schedule)
+    expect(fetcher.mock.calls.map(([input]) => input)).toEqual([sourceA, sourceB])
+    firstA.resolve(body('"a"'))
+    const firstEntries = await firstRead
+    expect(await returningRead).toBe(firstEntries)
+    expect(tasks).toHaveLength(0)
+
+    await first.read(schedule)
+    await other.read(schedule)
+    const whileQueued = createUseCaseManifestCache(sourceA)
+    expect(await whileQueued.read(schedule)).toBe(firstEntries)
+    expect(tasks).toHaveLength(2)
+    const runningA = tasks[0]()
+    await tasks[1]()
+    expect(await returning.read(schedule)).toBe(firstEntries)
+    expect(tasks).toHaveLength(2)
+
+    refreshA.resolve(body('"a2"', []))
+    await runningA
+    expect(await whileQueued.read(schedule)).toEqual([])
+    expect(otherEntries).toHaveLength(15)
+    expect(tasks).toHaveLength(3)
+    await tasks[2]()
+  })
+
+  test('allows the next request to schedule a refresh after registration throws', async () => {
+    const fetcher = mock()
+      .mockResolvedValueOnce(body('"v1"'))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    globalThis.fetch = fetcher as unknown as typeof fetch
+    const cache = createUseCaseManifestCache(`${url}?registration`)
+    const rejected: Array<() => Promise<void>> = []
+    const tasks: Array<() => Promise<void>> = []
+    const schedule = (task: () => Promise<void>) => tasks.push(task)
+    const original = await cache.read(schedule)
+    await expect(
+      cache.read((task) => {
+        rejected.push(task)
+        throw new Error('No active response')
+      })
+    ).rejects.toThrow('No active response')
+    expect(await cache.read(schedule)).toBe(original)
+    expect(tasks).toHaveLength(1)
+    await rejected[0]()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    await tasks[0]()
+    expect(fetcher).toHaveBeenCalledTimes(2)
   })
 
   test('checks on every later request without a TTL and retains the snapshot on 304', async () => {
@@ -362,17 +449,22 @@ describe('use-case manifest cache', () => {
       new Response('bad json'),
       body('"bad"', {}),
       new Response(null, { status: 503 }),
-      body('"recovered"', [])
+      new DOMException('timed out', 'TimeoutError'),
+      body('"recovered"', []),
+      new Response(null, { status: 304 })
     ]
-    const fetcher = mock(
-      async (_input: unknown, _options?: RequestInit) => responses.shift() as Response
-    )
+    const fetcher = mock(async (_input: unknown, _options?: RequestInit) => {
+      const response = responses.shift()
+      if (response instanceof DOMException) throw response
+      if (!response) throw new Error('Unexpected request')
+      return response
+    })
     globalThis.fetch = fetcher as unknown as typeof fetch
     const cache = createUseCaseManifestCache(url)
     const tasks: Array<() => Promise<void>> = []
     const schedule = (task: () => Promise<void>) => tasks.push(task)
     const original = await cache.read(schedule)
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       expect(await cache.read(schedule)).toBe(original)
       await tasks.shift()?.()
       expect(new Headers(fetcher.mock.calls.at(-1)?.[1]?.headers).get('If-None-Match')).toBe(
@@ -380,6 +472,7 @@ describe('use-case manifest cache', () => {
       )
     }
     expect(await cache.read(schedule)).toEqual([])
+    await tasks.shift()?.()
   })
 
   test('rejects a failed cold load then permits retry; a response without ETag uses unconditional GET', async () => {
@@ -406,7 +499,8 @@ describe('use-case manifest cache', () => {
       .mockResolvedValueOnce(body('"v1"'))
       .mockResolvedValueOnce(new Response(null, { status: 304 }))
       .mockResolvedValueOnce(body('"v2"', [manifest[0]]))
-      .mockResolvedValueOnce(body('"invalid"', {})) as unknown as typeof fetch
+      .mockResolvedValueOnce(body('"invalid"', {}))
+      .mockResolvedValueOnce(new Response(null, { status: 304 })) as unknown as typeof fetch
     const cache = createUseCaseManifestCache(`${url}?signature=secret`)
     const tasks: Array<() => Promise<void>> = []
     const schedule = (task: () => Promise<void>) => tasks.push(task)
@@ -482,6 +576,7 @@ describe('use-case manifest cache', () => {
       expect(logs).not.toContain(item.case.file_name)
       expect(logs).not.toContain(item.case.sha256)
     }
+    await tasks.shift()?.()
   })
 
   test('rejects an unsolicited 304 and logs cache events only through console', async () => {

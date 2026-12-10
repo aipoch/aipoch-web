@@ -49,26 +49,40 @@ export const fetchUseCaseList = async (): Promise<UseCaseIndexEntry[] | null> =>
   }
 }
 
+export const fetchUseCaseLabManifestUrl = async (slug: string) =>
+  (await fetchUseCaseList())?.find((entry) => entry.slug === slug)?.labManifestUrl
+
+const labRequestOptions = (signal?: AbortSignal): RequestInit => {
+  const timeout = AbortSignal.timeout(15000)
+  return { cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
+}
+
+export const fetchGuidedLabDescriptor = async (descriptorUrl: string, signal?: AbortSignal) => {
+  const response = await fetch(descriptorUrl, labRequestOptions(signal))
+  return response.ok ? parseGuidedLab(await response.json(), descriptorUrl) : undefined
+}
+
+export const fetchGuidedLabStandalone = async (entryUrl: string, signal?: AbortSignal) => {
+  const { headers } = await fetch(entryUrl, { ...labRequestOptions(signal), method: 'HEAD' })
+  // Lab HTML is hosted on a separate origin. An explicit CSP frame-ancestors overrides XFO.
+  return (
+    !/(?:^|;)\s*frame-ancestors\s/i.test(headers.get('content-security-policy') ?? '') &&
+    /^(?:SAMEORIGIN|DENY)$/i.test(headers.get('x-frame-options')?.trim() ?? '')
+  )
+}
+
 export const fetchGuidedLab = cache(async (descriptorUrl: string): Promise<GuidedLab> => {
   // The publisher always serves index.html. The descriptor adds an optional opening screenshot.
   const entryUrl = guidedLabEntryUrl(descriptorUrl)
-  const options = { cache: 'no-store' as const, signal: AbortSignal.timeout(15000) }
-  const [descriptor, entry] = await Promise.allSettled([
-    fetch(descriptorUrl, options).then(async (res) =>
-      res.ok ? parseGuidedLab(await res.json(), descriptorUrl) : undefined
-    ),
-    fetch(entryUrl, { ...options, method: 'HEAD' })
+  const [descriptor, standalone] = await Promise.allSettled([
+    fetchGuidedLabDescriptor(descriptorUrl),
+    fetchGuidedLabStandalone(entryUrl)
   ])
-  const entryHeaders = entry.status === 'fulfilled' ? entry.value.headers : undefined
-  // Lab HTML is hosted on a separate origin. An explicit CSP frame-ancestors overrides XFO.
-  const standalone =
-    !/(?:^|;)\s*frame-ancestors\s/i.test(entryHeaders?.get('content-security-policy') ?? '') &&
-    /^(?:SAMEORIGIN|DENY)$/i.test(entryHeaders?.get('x-frame-options')?.trim() ?? '')
   return {
     entryUrl,
     previewUrl: descriptor.status === 'fulfilled' ? descriptor.value?.previewUrl : undefined,
     screenshotUrl: descriptor.status === 'fulfilled' ? descriptor.value?.screenshotUrl : undefined,
-    standalone
+    standalone: standalone.status === 'fulfilled' && standalone.value
   }
 })
 

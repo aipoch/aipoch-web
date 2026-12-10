@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { parseUseCaseManifest } from '../../lib/use-case-manifest'
 import type { UseCaseIndexEntry } from '../../lib/use-case-types'
+import { guidedLabFixtures } from '../../mocks/fixtures/guided-labs'
 
 const entries: UseCaseIndexEntry[] = Array.from({ length: 15 }, (_, index) => ({
   slug: `research-${index + 1}`,
@@ -8,8 +10,9 @@ const entries: UseCaseIndexEntry[] = Array.from({ length: 15 }, (_, index) => ({
   preview: { image: `/case-${index + 1}.png` }
 }))
 let result: UseCaseIndexEntry[] | null = entries
+const fetchGuidedLab = mock(async () => ({ screenshotUrl: '/original-opening.png' }))
 mock.module('@/service/open-science-use-cases.server', () => ({
-  fetchGuidedLab: async () => ({ screenshotUrl: '/original-opening.png' }),
+  fetchGuidedLab,
   fetchUseCaseList: async () => result
 }))
 const { default: UseCasesPage, generateMetadata } = await import(
@@ -143,12 +146,32 @@ test('passes optional video metadata into gallery cards without eagerly loading 
   expect(html).not.toContain('<iframe')
 })
 
-test('uses the published screenshot in the carousel and the list cover in the gallery', async () => {
-  result = [{ ...entries[0], labManifestUrl: '/lab.json' }, entries[1]]
+test('server-renders the carousel from the catalog with covers and a slot for missing covers', async () => {
+  fetchGuidedLab.mockClear()
+  const { cover: _cover, ...publishedLab } = guidedLabFixtures[0]
+  const [uncovered] = parseUseCaseManifest(
+    [{ ...publishedLab, name: 'no-cover', title: 'No cover lab' }],
+    'https://assets.example/labs/manifest.json'
+  )
+  result = [
+    { ...entries[0], labManifestUrl: 'https://assets.example/labs/first/lab.json' },
+    entries[1],
+    uncovered
+  ]
   const html = await render()
   const [carousel, gallery] = html.split('aria-label="Use case gallery"')
-  expect(carousel).toContain('/original-opening.png')
-  expect(carousel).not.toContain('/case-1.png')
+  expect(fetchGuidedLab).not.toHaveBeenCalled()
+  expect(carousel).toContain('/case-1.png')
+  expect(carousel).not.toContain('/original-opening.png')
+  expect(carousel).toContain('href="/open-science/use-cases/research-1/open-lab"')
+  expect(carousel).toContain('href="/open-science/use-cases/no-cover/open-lab"')
+  expect(carousel).toContain('aria-label="Select No cover lab"')
+  expect(
+    carousel.match(/<a[^>]*aria-label="Select No cover lab"[^>]*>[\s\S]*?<\/a>/)?.[0]
+  ).not.toContain('<img')
+  expect(carousel.indexOf('aria-label="Guided 3D labs"')).toBeLessThan(
+    carousel.indexOf('aria-label="Use case categories"')
+  )
   expect(gallery).toContain('/case-1.png')
   expect(gallery).not.toContain('/original-opening.png')
   const links = [...gallery.matchAll(/<a [^>]*>/g)].map(([tag]) => tag)

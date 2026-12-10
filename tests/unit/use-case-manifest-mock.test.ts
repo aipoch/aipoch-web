@@ -81,6 +81,39 @@ test('serves assets from the published case-name/file-name layout', async () => 
   expect(missing?.status).toBe(404)
 })
 
+test('exposes independently controllable Lab descriptor and entry responses', async () => {
+  const origin = 'http://127.0.0.1:3203'
+  const handlers = useCaseManifestHandlers(origin)
+  const control = `${origin}/__mock/use-case-manifest`
+  const setMode = (body: object) =>
+    getResponse(handlers, new Request(control, { method: 'PUT', body: JSON.stringify(body) }))
+  const prefix = `${origin}/use-case-manifest/can-a-simple-algorithm-beat-ai-at-wordle/experience/${'a'.repeat(40)}`
+  expect(
+    (
+      await setMode({
+        mode: 'standalone-labs',
+        labDescriptorMode: 'error',
+        labDescriptorDelayMs: 1,
+        labHeadDelayMs: 1
+      })
+    )?.status
+  ).toBe(200)
+  expect((await getResponse(handlers, new Request(`${prefix}/lab.json`)))?.status).toBe(503)
+  const entry = `${prefix}/index.html`
+  for (const method of ['HEAD', 'GET']) {
+    const response = await getResponse(handlers, new Request(entry, { method }))
+    expect(response?.status).toBe(200)
+    expect(response?.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+  }
+  const stats = await getResponse(handlers, new Request(control))
+  expect(await stats?.json()).toMatchObject({ labDescriptorRequests: 1, labHeadRequests: 1 })
+  await setMode({ mode: 'labs', labHeadMode: 'error' })
+  expect((await getResponse(handlers, new Request(entry, { method: 'HEAD' })))?.status).toBe(503)
+  expect((await getResponse(handlers, new Request(entry)))?.status).toBe(200)
+  expect((await getResponse(handlers, new Request(`${prefix}/lab.json`)))?.status).toBe(200)
+  expect((await setMode({ labHeadDelayMs: 60_001 }))?.status).toBe(400)
+})
+
 test('serves extracted metadata and referenced objects from the same package', async () => {
   const origin = 'http://127.0.0.1:3203'
   const handlers = useCaseManifestHandlers(origin)

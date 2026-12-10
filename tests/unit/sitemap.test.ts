@@ -108,12 +108,13 @@ describe('sitemap', () => {
     const { default: sitemap } = await import('../../app/sitemap')
     const routes = await sitemap()
     expect(routes.some((route) => route.url.includes('/replay/dot-science'))).toBe(false)
+    expect(routes.some((route) => /\/(open-lab|lab-media)$/.test(route.url))).toBe(false)
     // Track gallery and overview media changes independently from replay pages.
     for (const [path, date] of [
       ['/open-science/use-cases/how-far-has-ai-drug-discovery-really-gotten', '2026-12-03'],
       ['/open-science/use-cases/99-pure-does-molecular-handedness-matter', '2026-12-03'],
       ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-11-02'],
-      ['/open-science/use-cases', '2026-12-04'],
+      ['/open-science/use-cases', '2026-12-10'],
       ['/open-science/use-cases/invariant-subspace-laboratory', '2026-12-04'],
       ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-03'],
       ['/open-science/use-cases/a-million-examples-is-that-a-proof', '2026-12-03'],

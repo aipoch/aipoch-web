@@ -19,7 +19,7 @@ import { fetchOpenScienceWikiSitemap } from '@/service/wiki-sitemap'
 
 const AGENT_SKILLS_LAST_MODIFIED = '2026-09-11'
 const OPEN_SCIENCE_DOWNLOAD_LAST_MODIFIED = '2026-11-25'
-const OPEN_SCIENCE_USE_CASES_LAST_MODIFIED = '2026-12-04'
+const OPEN_SCIENCE_USE_CASES_LAST_MODIFIED = '2026-12-10'
 const UPDATED_LAB_ENTRIES = new Set([
   'invariant-subspace-laboratory',
   'black-hole-observatory',

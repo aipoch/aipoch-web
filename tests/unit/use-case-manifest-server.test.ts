@@ -11,7 +11,8 @@ mock.module('@/lib/config', () => ({
 const originalFetch = globalThis.fetch
 const originalMocking = process.env.NEXT_PUBLIC_API_MOCKING
 const originalNodeEnv = process.env.NODE_ENV
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(afterResponse.mock.calls.map(([task]) => task()))
   afterResponse.mockClear()
   globalThis.fetch = originalFetch
   if (originalMocking === undefined) delete process.env.NEXT_PUBLIC_API_MOCKING

@@ -5,8 +5,29 @@ import { useReducedMotion } from 'motion/react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import styles from './lab-carousel.module.css'
+import { useLabMedia } from './use-lab-media'
 
-type Card = { slug: string; title: string; image: string; directUrl?: string }
+type Card = { slug: string; title: string; labManifestUrl: string; cover?: string }
+
+function LabCarouselImage({ src, screenshot = false }: { src: string; screenshot?: boolean }) {
+  const [loaded, setLoaded] = useState(false)
+  const [failed, setFailed] = useState(false)
+  if (failed) return null
+  return (
+    // biome-ignore lint/performance/noImgElement: Use published media without Next image rewriting.
+    <img
+      src={src}
+      alt=""
+      width="1440"
+      height="810"
+      draggable={false}
+      className={screenshot ? styles.screenshot : undefined}
+      data-loaded={screenshot ? loaded : undefined}
+      onLoad={screenshot ? () => setLoaded(true) : undefined}
+      onError={() => setFailed(true)}
+    />
+  )
+}
 
 export function LabCarousel({ labs }: { labs: Card[] }) {
   const [position, setPosition] = useState(0)
@@ -16,6 +37,7 @@ export function LabCarousel({ labs }: { labs: Card[] }) {
   const count = labs.length
   const wrap = (i: number) => ((i % count) + count) % count
   const active = labs[wrap(position)]
+  const screenshot = useLabMedia(active?.slug, active?.labManifestUrl)?.screenshotUrl
 
   useEffect(() => {
     if (count < 2 || hovered || keyboardFocus || reduced) return
@@ -65,7 +87,7 @@ export function LabCarousel({ labs }: { labs: Card[] }) {
           return (
             <a
               key={position + offset}
-              href={lab.directUrl ?? `/open-science/use-cases/${lab.slug}`}
+              href={`/open-science/use-cases/${lab.slug}/open-lab`}
               target="_blank"
               rel="noopener"
               className={styles.card}
@@ -83,8 +105,10 @@ export function LabCarousel({ labs }: { labs: Card[] }) {
                 }
               }}
             >
-              {/* biome-ignore lint/performance/noImgElement: Use the publisher’s original screenshot from the configured asset origin. */}
-              <img src={lab.image} alt="" width="1440" height="810" draggable={false} />
+              {visible && lab.cover && <LabCarouselImage key={lab.cover} src={lab.cover} />}
+              {offset === 0 && screenshot && (
+                <LabCarouselImage key={screenshot} src={screenshot} screenshot />
+              )}
               {offset === 0 && (
                 <span className={styles.explore} aria-hidden="true">
                   Explore <ArrowUpRight />
