@@ -1,7 +1,6 @@
 'use client'
 
 import { cjk } from '@streamdown/cjk'
-import { code } from '@streamdown/code'
 import { createMathPlugin } from '@streamdown/math'
 import { useEffect, useMemo, useState } from 'react'
 import { type Components, defaultRehypePlugins, defaultRemarkPlugins, Streamdown } from 'streamdown'
@@ -11,12 +10,12 @@ import remarkMathjaxDelimiters from '@/lib/science-package/remark-mathjax-delimi
 import { AssetImage } from './asset-image'
 import { FileDownloadLink } from './file-download-link'
 import { type PreviewFile, previewKindFor, useFilePreview } from './file-preview'
+import { useCodeHighlighter } from './use-code-highlighter'
 import 'katex/dist/katex.min.css'
 
 // Static-mode Streamdown tuned like the app's AgentMarkdown: same plugins, controls, and
 // prose tightening, minus streaming machinery, the link-safety modal, and session links.
 const math = createMathPlugin({ singleDollarTextMath: true })
-const basePlugins = { code, math, cjk }
 const remarkPlugins: PluggableList = [
   ...Object.values(defaultRemarkPlugins),
   remarkMathjaxDelimiters,
@@ -153,7 +152,8 @@ const linkComponent: Components['a'] = ({ node: _node, href, children, ...props 
 }
 
 const SessionMarkdownStreamdown = ({ content }: { content: string }) => {
-  // Mermaid is browser-only; every other plugin renders in the SSR HTML.
+  // Render the transcript immediately, then enhance code blocks after hydration.
+  const code = useCodeHighlighter(true)
   const [createMermaidPlugin, setCreateMermaidPlugin] = useState<MermaidPluginFactory | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -164,13 +164,11 @@ const SessionMarkdownStreamdown = ({ content }: { content: string }) => {
       cancelled = true
     }
   }, [])
-  const plugins = useMemo(
-    () =>
-      createMermaidPlugin
-        ? { ...basePlugins, mermaid: createMermaidPlugin({ config: { theme: 'default' } }) }
-        : basePlugins,
+  const mermaid = useMemo(
+    () => createMermaidPlugin?.({ config: { theme: 'default' } }),
     [createMermaidPlugin]
   )
+  const plugins = useMemo(() => ({ code, math, cjk, mermaid }), [code, mermaid])
 
   return (
     <div className="agent-markdown-root max-w-full min-w-0">

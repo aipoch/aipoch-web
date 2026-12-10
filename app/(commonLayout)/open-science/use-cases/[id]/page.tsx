@@ -9,12 +9,14 @@ import { selectRelatedUseCases } from '@/lib/related-use-cases'
 import type { UseCaseIndexEntry } from '@/lib/use-case-types'
 import { fetchUseCaseAssetText } from '@/service/open-science-use-case-assets'
 import { fetchUseCaseDetail, fetchUseCaseList } from '@/service/open-science-use-cases.server'
+import { CaseDetailAttachments } from '../_components/case-detail-attachments'
 import { GuidedLabView } from '../_components/guided-lab-view'
 import { ScienceImportProvider } from '../_components/science-import-controls'
 import { ShareRow } from '../_components/share-row'
 import { UseCaseActions } from '../_components/use-case-actions'
 import { UseCaseBackLink } from '../_components/use-case-navigation'
 import { UseCaseVideoPlayer } from '../_components/use-case-video'
+import styles from './case-detail.module.css'
 import { buildUseCaseStructuredData } from './structured-data'
 
 // Markdown styles come from app/globals.css → session-transcript.css; do not
@@ -177,13 +179,81 @@ export default async function OpenScienceUseCaseIntroPage({ params }: PageProps)
     ? await renderCaseMarkdown(reportMarkdown, Boolean(useCase.introductionUrl))
     : null
 
+  const details = (
+    <>
+      <div className="pb-12">
+        {heroImageUrl ? (
+          <div
+            className={`${styles.cover} relative mt-8 overflow-hidden border border-[#e4e4df] bg-white`}
+          >
+            {/* biome-ignore lint/performance/noImgElement: exported artifact asset, no Next image rewriting needed. */}
+            <img
+              src={heroImageUrl}
+              alt={useCase.title}
+              className="block h-auto w-full"
+              loading="lazy"
+              decoding="async"
+            />
+            {useCase.video ? (
+              <UseCaseVideoPlayer key={useCase.video.id} video={useCase.video} />
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      <section className="pb-14">
+        {/* Keep the article actions outside the Markdown typography scope. */}
+        {reportMarkdown ? (
+          <div className="osp-session ![background:transparent]">
+            <h2 className={`${headingClass} mb-6 text-[28px] leading-[1.2]`}>
+              What this research found
+            </h2>
+            {markdownBody}
+          </div>
+        ) : useCase.description ? (
+          <div className="min-w-0">
+            <h2 className={`${headingClass} text-[28px] leading-[1.2]`}>
+              What this research found
+            </h2>
+            <p className="mt-4 max-w-[760px] text-[16px] leading-[1.7] text-[#3f403b]">
+              {useCase.description}
+            </p>
+          </div>
+        ) : null}
+        <div className="mt-8">
+          <UseCaseActions slug={useCase.slug} packageUrl={useCase.package?.url} />
+        </div>
+      </section>
+
+      {/* How this research was produced + share row (per the V2 design). */}
+      <section className="border-t border-[#e4e4df] py-12">
+        <div className="min-w-0">
+          <h2 className={`${headingClass} text-[24px] leading-[1.25]`}>
+            How this research was produced
+          </h2>
+          <p className="mt-3 max-w-[720px] text-[15px] leading-[1.7] text-[#5c5d57]">
+            AIPOCH planned and ran this
+            {category ? ` ${category.toLowerCase()}` : ''} investigation end to end — searching the
+            literature, producing the figures, and drafting the report. The full session transcript
+            is available to inspect.
+          </p>
+          <div className="mt-5">
+            <ShareRow
+              url={`${SITE_DOMAIN}/open-science/use-cases/${useCase.slug}`}
+              title={useCase.title}
+            />
+          </div>
+        </div>
+      </section>
+    </>
+  )
+
   return (
     // One continuous surface (#f7f7f5) for header, article, related, and CTA.
     <ScienceImportProvider key={useCase.slug} packageInfo={useCase.package}>
       <JsonLd data={buildUseCaseStructuredData(useCase)} />
       <main id="top" className={`-mt-[var(--nav-h)] flex-1 ${surfaceClass} text-[#10110f]`}>
         <section className="pt-[var(--nav-h)]">
-          <div className={`${shellClass} pb-12 pt-14 lg:pt-16`}>
+          <div data-case-detail-workspace className={`${styles.workspace} pt-14 lg:pt-16`}>
             <UseCaseBackLink
               href="/open-science/use-cases"
               className="text-[13px] font-medium text-[#73746e] transition-colors hover:text-[#10110f]"
@@ -217,7 +287,9 @@ export default async function OpenScienceUseCaseIntroPage({ params }: PageProps)
               ) : null}
             </div>
 
-            <h1 className={`${headingClass} mt-4 text-[clamp(32px,4.2vw,52px)] leading-[1.1]`}>
+            <h1
+              className={`${styles.title} ${headingClass} mt-4 text-[clamp(32px,4.2vw,52px)] leading-[1.1]`}
+            >
               {useCase.title}
             </h1>
 
@@ -243,65 +315,14 @@ export default async function OpenScienceUseCaseIntroPage({ params }: PageProps)
               </UseCaseActions>
             </div>
 
-            {heroImageUrl ? (
-              <div className="relative mt-8 overflow-hidden border border-[#e4e4df] bg-white">
-                {/* biome-ignore lint/performance/noImgElement: exported artifact asset, no Next image rewriting needed. */}
-                <img
-                  src={heroImageUrl}
-                  alt={useCase.title}
-                  className="block h-auto w-full"
-                  loading="lazy"
-                  decoding="async"
-                />
-                {useCase.video ? (
-                  <UseCaseVideoPlayer key={useCase.video.id} video={useCase.video} />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        </section>
-
-        <section className="pb-14">
-          {/* Keep the article actions outside the Markdown typography scope. */}
-          {reportMarkdown ? (
-            <div className={`${shellClass} osp-session ![background:transparent]`}>
-              <h2 className={`${headingClass} mb-6 text-[28px] leading-[1.2]`}>
-                What this research found
-              </h2>
-              {markdownBody}
-            </div>
-          ) : useCase.description ? (
-            <div className={shellClass}>
-              <h2 className={`${headingClass} text-[28px] leading-[1.2]`}>
-                What this research found
-              </h2>
-              <p className="mt-4 max-w-[760px] text-[16px] leading-[1.7] text-[#3f403b]">
-                {useCase.description}
-              </p>
-            </div>
-          ) : null}
-          <div className={`${shellClass} mt-8`}>
-            <UseCaseActions slug={useCase.slug} packageUrl={useCase.package?.url} />
-          </div>
-        </section>
-
-        {/* How this research was produced + share row (per the V2 design). */}
-        <section className="border-t border-[#e4e4df] py-12">
-          <div className={shellClass}>
-            <h2 className={`${headingClass} text-[24px] leading-[1.25]`}>
-              How this research was produced
-            </h2>
-            <p className="mt-3 max-w-[720px] text-[15px] leading-[1.7] text-[#5c5d57]">
-              AIPOCH planned and ran this
-              {category ? ` ${category.toLowerCase()}` : ''} investigation end to end — searching
-              the literature, producing the figures, and drafting the report. The full session
-              transcript is available to inspect.
-            </p>
-            <div className="mt-5">
-              <ShareRow
-                url={`${SITE_DOMAIN}/open-science/use-cases/${useCase.slug}`}
-                title={useCase.title}
-              />
+            <div className={styles.body}>
+              {useCase.package ? (
+                <CaseDetailAttachments key={useCase.slug} packageInfo={useCase.package}>
+                  {details}
+                </CaseDetailAttachments>
+              ) : (
+                details
+              )}
             </div>
           </div>
         </section>

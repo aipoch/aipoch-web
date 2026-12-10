@@ -1,3 +1,5 @@
+import type { ReplayAttachments } from './science-package/attachment-index'
+
 /**
  * Normalized render model for imported open-science session packages.
  *
@@ -229,6 +231,7 @@ export interface UseCaseSession {
   sessionCreatedAt: number
   items: TranscriptItem[]
   reviews?: ReplayReview[]
+  attachments?: ReplayAttachments
   assets: Record<string, UseCaseAsset>
   omissions: string[]
   excludedFiles: { storageKey: string; filename: string; sizeBytes: number }[]

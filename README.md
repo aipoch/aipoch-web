@@ -144,13 +144,25 @@ bunx msw init public --no-save
 The catalog at `/open-science/usecases/manifest.json` defines each case. Replay
 loads from `<manifest directory>/<case name>/extracted/`.
 
+On the case detail page, expanding **Session package attachments** opens the
+author’s optional `introduction.md`. If the package has no introduction, the
+panel selects the first previewable file in index order.
+
+When `extracted/manifest.json` declares the `attachment` feature, the detail
+page and replay load the file index on demand from
+`<manifest directory>/<case name>/attachment/attachment.json`. This JSON index
+lists filenames, categories, resource references, sizes, and SHA-256 digests.
+The publisher stores each file alongside the index, including `introduction.md`
+when present. Archive fallback reads the same index and files from the verified
+`.science` package. The open-science-usecases repository owns publication.
+
 - **Gallery order:** The published manifest lists the newest cases first. The gallery preserves
   that order when filtering by category and revealing batches of six.
 - **Publish:** Preserve `session.json` and restore archive objects to their inventory
   `storageKey` paths. Enable CORS for JSON and assets.
 - **Load:** Fetch `session.json` and optional `notebooks/<projectId>/<sessionId>/run.json`.
   Also read optional `records.json` for Reviewer cards, findings, and tracked reassessments.
-  Extracted `manifest.json` is not required. If `records.json` is absent (403/404) and
+  The transcript can load without the extracted `manifest.json`. If `records.json` is absent (403/404) and
   the session contains reviewer corrections or has automatic review enabled, replay
   reads the size- and SHA-256-verified archive for matching review records. Other
   records errors remain retryable. Sessions without review evidence can omit records.

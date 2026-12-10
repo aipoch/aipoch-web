@@ -1,0 +1,889 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  type BrowserContext,
+  chromium,
+  devices,
+  expect,
+  type Locator,
+  type Page,
+  type Route
+} from '@playwright/test'
+
+const galleryPath = '/open-science/use-cases'
+const detailPath = `${galleryPath}/rainfall`
+const rainfallTitle = 'Rainfall and river discharge'
+const legacyTitle = 'Legacy research'
+const observations = 'Station A: 18 mm rain, 42 cubic metres per second.'
+const fileName = {
+  index: 'attachment.json',
+  note: 'introduction.md',
+  ordinaryMarkdown: 'attachment.md',
+  text: 'station-observations.txt',
+  image: 'river-discharge.png',
+  archive: 'rainfall.science'
+}
+
+const profiles = {
+  desktop: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 960 } },
+  mobile: devices['Pixel 5']
+}
+
+type Profile = keyof typeof profiles
+type RunJourney = (context: BrowserContext, profile: Profile) => Promise<void>
+
+async function withOfficialCases(
+  web: string,
+  api: string,
+  run: RunJourney,
+  selectedProfiles: Profile[] = ['desktop', 'mobile']
+) {
+  const update = (mode: string) =>
+    fetch(`${api}/__mock/use-case-manifest`, { method: 'PUT', body: JSON.stringify({ mode }) })
+  const browser = await chromium.launch()
+  try {
+    expect((await update('detail-attachments')).ok).toBe(true)
+    await expect
+      .poll(async () =>
+        (await (await fetch(`${web}${galleryPath}`)).text()).includes(rainfallTitle)
+      )
+      .toBe(true)
+    for (const profile of selectedProfiles) {
+      const context = await browser.newContext(profiles[profile])
+      context.setDefaultTimeout(15000)
+      context.setDefaultNavigationTimeout(30000)
+      try {
+        await run(context, profile)
+      } finally {
+        await context.close()
+      }
+    }
+  } finally {
+    await browser.close()
+    expect((await update('normal')).ok).toBe(true)
+    await expect
+      .poll(async () =>
+        (await (await fetch(`${web}${galleryPath}`)).text()).includes(rainfallTitle)
+      )
+      .toBe(false)
+  }
+}
+
+async function capture(page: Page, profile: Profile, step: string, subject?: Locator) {
+  const output = process.env.CASE_ATTACHMENT_SCREENSHOTS
+  if (!output) return
+  const directory = join(output, profile)
+  await mkdir(directory, { recursive: true })
+  await subject?.scrollIntoViewIfNeeded()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  await writeFile(
+    join(directory, `${step}.png`),
+    await page.screenshot({
+      animations: 'disabled',
+      scale: 'css',
+      style: 'nextjs-portal { visibility: hidden }'
+    }),
+    { flag: 'wx' }
+  )
+}
+
+function attachmentControls(page: Page, profile: Profile) {
+  return {
+    root: page.locator('[data-attachment-expanded]'),
+    banner: page.getByRole('button', { name: /Session package attachments/i }),
+    panel: page.getByRole('region', { name: 'Attachment preview', exact: true }),
+    title: page.getByRole('heading', { level: 1, name: rainfallTitle, exact: true }),
+    note: page.getByRole('heading', { name: 'Monitoring stations', exact: true }),
+    file: (name: string) => page.getByRole('button', { name, exact: true }),
+    activate: (locator: Locator) => (profile === 'mobile' ? locator.tap() : locator.click())
+  }
+}
+
+function observeRainfall(context: BrowserContext, api: string) {
+  const base = `${api}/use-case-manifest/rainfall/`
+  const asset = (name: string) => `${base}attachment/${name}`
+  const requests: string[] = []
+  context.on('request', (request) => {
+    const url = new URL(request.url())
+    const prefix = `${url.origin}${url.pathname}`
+    if (prefix.startsWith(base) && !request.serviceWorker())
+      requests.push(prefix.slice(base.length))
+  })
+  return {
+    asset,
+    discovery: `${base}extracted/manifest.json`,
+    archive: `${base}${fileName.archive}`,
+    assets: () => requests.filter((path) => path.startsWith('attachment/')),
+    packages: () => requests.filter((path) => path === fileName.archive)
+  }
+}
+
+const area = (locator: Locator) =>
+  locator.evaluate((element) => ({ width: element.clientWidth, height: element.clientHeight }))
+
+const packagesServed = async (api: string): Promise<number> => {
+  const response = await fetch(`${api}/__mock/use-case-manifest`)
+  expect(response.ok).toBe(true)
+  return (await response.json()).packageRequests
+}
+
+async function bounds(locator: Locator) {
+  const box = await locator.boundingBox()
+  if (!box) throw new Error(`Missing layout box for ${locator}`)
+  return box
+}
+
+export async function verifyCaseDetailAttachmentJourney(web: string, api: string) {
+  await withOfficialCases(web, api, async (context, profile) => {
+    const page = await context.newPage()
+    const network = observeRainfall(context, api)
+    const { root, banner, panel, title, note, file, activate } = attachmentControls(page, profile)
+    const workspace = page.locator('[data-case-detail-workspace]')
+    const packageCount = await packagesServed(api)
+    const card = page.getByTestId('use-case-grid').locator(`a[href="${detailPath}"]`)
+    await page.goto(`${web}${galleryPath}`)
+    const consent = page.getByRole('button', { name: 'Reject non-essential' })
+    if (await consent.isVisible()) await activate(consent)
+    await expect(card).toContainText(rainfallTitle)
+    await capture(page, profile, '01-marketplace', card)
+    await activate(card)
+    await expect(page).toHaveURL(`${web}${detailPath}`, { timeout: 15000 })
+    await expect(title).toBeVisible()
+    await expect(banner).toHaveAttribute('aria-expanded', 'false')
+    await expect(root).toHaveAttribute('data-attachment-expanded', 'false')
+    await expect(panel).toHaveCount(0)
+    expect(network.assets()).toEqual([])
+    expect(network.packages()).toEqual([])
+    expect(await packagesServed(api)).toBe(packageCount)
+    const actions = page.getByRole('region', { name: 'Research actions' }).first()
+    await expect(actions.getByRole('button', { name: 'Open in Open-Science' })).toBeVisible()
+    await expect(actions.getByRole('link', { name: 'Download research package' })).toHaveAttribute(
+      'href',
+      network.archive
+    )
+    await expect(actions.getByRole('link', { name: 'View the research session' })).toHaveAttribute(
+      'href',
+      `${detailPath}/replay`
+    )
+    const expectDetailLayout = async () => {
+      await expect(title).toHaveCSS('box-shadow', 'none')
+      const toolbarBox = await bounds(actions)
+      expect((await bounds(banner)).y).toBeGreaterThanOrEqual(toolbarBox.y + toolbarBox.height)
+    }
+    await expectDetailLayout()
+    const cover = page.getByRole('img', { name: rainfallTitle, exact: true })
+    await cover.scrollIntoViewIfNeeded()
+    await expect
+      .poll(() => cover.evaluate((image: HTMLImageElement) => image.naturalWidth))
+      .toBeGreaterThan(0)
+    const collapsed = await area(workspace)
+    await capture(page, profile, '02-collapsed', title)
+
+    await activate(banner)
+    await expect(note).toBeVisible()
+    await expect(root).toHaveAttribute('data-attachment-expanded', 'true')
+    await expect(banner).toHaveAttribute('aria-expanded', 'true')
+    await expect(file(fileName.note)).toHaveAttribute('aria-pressed', 'true')
+    const ordinaryMarkdown = page
+      .getByRole('heading', { name: 'Files', exact: true })
+      .locator('..')
+      .getByRole('button', { name: fileName.ordinaryMarkdown, exact: true })
+    await expect(ordinaryMarkdown).toHaveAttribute('aria-pressed', 'false')
+    expect(network.assets()).toEqual([
+      `attachment/${fileName.index}`,
+      `attachment/${fileName.note}`
+    ])
+    await expectDetailLayout()
+    const panelNode = await panel.elementHandle()
+    const headingBox = await bounds(title)
+    const bannerBox = await bounds(banner)
+    const panelBox = await bounds(panel)
+    expect(bannerBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height - 1)
+    expect(panelBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height - 1)
+    if (profile === 'desktop') {
+      await expect.poll(async () => (await area(workspace)).width).toBeGreaterThan(collapsed.width)
+      await expect(workspace).toHaveCSS('transition-duration', '0.18s')
+      expect(panelBox.x).toBeGreaterThanOrEqual(bannerBox.x + bannerBox.width - 1)
+      expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(headingBox.x + headingBox.width + 1)
+    } else {
+      await expect(page.getByRole('separator', { name: 'Resize attachment preview' })).toHaveCount(
+        0
+      )
+      expect(panelBox.y).toBeGreaterThanOrEqual(bannerBox.y + bannerBox.height - 1)
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+      ).toBeLessThanOrEqual(1)
+    }
+    await expect.poll(async () => (await area(workspace)).height).toBeGreaterThan(collapsed.height)
+    const toolbar = panel.getByRole('toolbar', { name: 'Attachment history' })
+    const back = toolbar.getByRole('button', { name: 'Back', exact: true })
+    const forward = toolbar.getByRole('button', { name: 'Forward', exact: true })
+    await expect(back).toBeDisabled()
+    await expect(forward).toBeDisabled()
+    await expect(toolbar).toHaveText('')
+    await expect(back.locator('svg')).toBeVisible()
+    await expect(forward.locator('svg')).toBeVisible()
+    await capture(page, profile, '03-default-note', note)
+
+    const textRow = file(fileName.text)
+    await expect(textRow).toHaveAttribute('title', fileName.text)
+    await expect(textRow.locator('small')).toHaveText(`${Buffer.byteLength(observations)} B`)
+    const observation = panel.getByText(observations, { exact: true })
+    await activate(file(fileName.text))
+    await expect(observation).toBeVisible()
+    await expect(file(fileName.text)).toHaveAttribute('aria-pressed', 'true')
+    await expect(note).toHaveCount(0)
+    expect(await panel.evaluate((element, original) => element === original, panelNode)).toBe(true)
+    await capture(page, profile, '04-selected-text', observation)
+    if (profile === 'desktop') {
+      await back.hover()
+      await expect(page.getByRole('tooltip', { name: 'Back' })).toBeVisible()
+      await expect(back).toHaveCSS('color', 'rgb(23, 23, 23)')
+      await expect(back.locator('..')).toHaveCSS('background-color', 'rgb(237, 237, 237)')
+      await capture(page, profile, '04-history-hover')
+    }
+
+    await activate(file(fileName.note))
+    await expect(note).toBeVisible()
+    await activate(panel.getByText('Read the station observations', { exact: true }))
+    await expect(observation).toBeVisible()
+    await expect(file(fileName.text)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page).toHaveURL(`${web}${detailPath}`)
+    expect(context.pages()).toHaveLength(1)
+    expect(await panel.evaluate((element, original) => element === original, panelNode)).toBe(true)
+    await capture(page, profile, '05-note-link', observation)
+    await activate(back)
+    await expect(note).toBeVisible()
+    await expect(forward).toBeEnabled()
+    if (profile === 'desktop') {
+      await back.focus()
+      await back.press('ArrowRight')
+      await expect(forward).toBeFocused()
+      await expect(page.getByRole('tooltip', { name: 'Forward' })).toBeVisible()
+      await forward.press('Enter')
+    } else {
+      await activate(forward)
+    }
+    await expect(observation).toBeVisible()
+    await expect(forward).toBeDisabled()
+    await activate(back)
+    await expect(note).toBeVisible()
+
+    await activate(file(fileName.image))
+    const image = panel.getByRole('img', { name: fileName.image, exact: true })
+    await expect(image).toBeVisible()
+    await expect(forward).toBeDisabled()
+    await expect(page).toHaveURL(`${web}${detailPath}`)
+    await expect
+      .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+      .toBe(640)
+    if (profile === 'mobile') {
+      await expect(image).not.toHaveCSS('transform', 'none')
+      await expect
+        .poll(() =>
+          image.evaluate((element) => {
+            const plot = element.getBoundingClientRect()
+            const frame = element.parentElement?.getBoundingClientRect()
+            if (!frame) throw new Error('Missing image preview frame')
+            return Math.max(
+              frame.left - plot.left,
+              plot.right - frame.right,
+              frame.top - plot.top,
+              plot.bottom - frame.bottom
+            )
+          })
+        )
+        .toBeLessThanOrEqual(1)
+    }
+    expect(await panel.evaluate((element, original) => element === original, panelNode)).toBe(true)
+    await capture(page, profile, '06-image', image)
+    const download = panel.getByRole('link', { name: `Download ${fileName.image}` })
+    const close = panel.getByRole('button', { name: 'Close attachment preview' })
+    await expect(download).toHaveText('')
+    await expect(close).toHaveText('')
+    const { width, height } = await bounds(download)
+    const closeBounds = await bounds(close)
+    expect(width).toBe(height)
+    expect([closeBounds.width, closeBounds.height]).toEqual([width, height])
+    if (profile === 'desktop') {
+      await download.hover()
+      await expect(page.getByRole('tooltip', { name: 'Download', exact: true })).toBeVisible()
+      await close.focus()
+      await expect(page.getByRole('tooltip', { name: 'Close preview', exact: true })).toBeVisible()
+    }
+    const beforeDownload = network.assets()
+    const downloaded = page.waitForEvent('download', { timeout: 10000 })
+    await activate(download)
+    const saved = await downloaded
+    expect(saved.suggestedFilename()).toBe(fileName.image)
+    const downloadedBytes = await Bun.file(await saved.path()).arrayBuffer()
+    expect(Bun.CryptoHasher.hash('sha256', downloadedBytes, 'hex')).toBe(
+      '4b5e2a526429fcd25be306a259f962fe8a562d5f330f2026fd81cb7c96c5f7c6'
+    )
+    await saved.delete()
+    expect(network.assets()).toEqual(beforeDownload)
+
+    await activate(banner)
+    await expect(root).toHaveAttribute('data-attachment-expanded', 'false')
+    await expect(banner).toHaveAttribute('aria-expanded', 'false')
+    await expect(panel).toHaveCount(0)
+    await expect.poll(() => area(workspace)).toEqual(collapsed)
+    await expectDetailLayout()
+    await capture(page, profile, '07-restored', title)
+    if (profile === 'desktop') {
+      await expect(banner).toBeFocused()
+      await banner.press('Enter')
+    } else {
+      await activate(banner)
+    }
+    await expect(note).toBeVisible()
+    await expect(back).toBeDisabled()
+    await expect(forward).toBeDisabled()
+    await capture(page, profile, '08-reopened', note)
+    if (profile === 'mobile') {
+      const handle = page.getByRole('separator', { name: 'Resize attachment list height' })
+      await handle.scrollIntoViewIfNeeded()
+      const grip = await bounds(handle)
+      const before = (await bounds(root)).height
+      const x = grip.x + grip.width / 2
+      const y = grip.y + grip.height / 2
+      const touch = await context.newCDPSession(page)
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x, y: y - 80 }]
+      })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await touch.detach()
+      await expect.poll(async () => (await bounds(root)).height).toBeCloseTo(before - 80, 0)
+      await capture(page, profile, '12-list-height', handle)
+    }
+
+    await activate(
+      page.getByRole('link', { name: /Use Cases/, exact: false }).filter({ hasText: '←' })
+    )
+    await expect(page).toHaveURL(`${web}${galleryPath}`)
+    await expect(card).toBeVisible()
+    await capture(page, profile, '09-returned', card)
+    expect(network.packages()).toEqual([])
+
+    const attachmentsBeforeDirectVisit = network.assets()
+    await page.goto(`${web}${detailPath}`)
+    await expect(title).toBeVisible()
+    await expect(banner).toHaveAttribute('aria-expanded', 'false')
+    expect(network.assets()).toEqual(attachmentsBeforeDirectVisit)
+    expect(network.packages()).toEqual([])
+    expect(await packagesServed(api)).toBe(packageCount)
+  })
+}
+
+export async function verifyCaseDetailAttachmentRecovery(web: string, api: string) {
+  await withOfficialCases(web, api, async (context, profile) => {
+    const page = await context.newPage()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const network = observeRainfall(context, api)
+    const { root, banner, panel, title, note, file, activate } = attachmentControls(page, profile)
+    const workspace = page.locator('[data-case-detail-workspace]')
+    const packageCount = await packagesServed(api)
+    const detailUrl = `${web}${detailPath}`
+    const noteUrl = network.asset(fileName.note)
+    const indexUrl = network.asset(fileName.index)
+    const status = (route: Route, code: number) =>
+      route.fulfill({ status: code, headers: { 'Access-Control-Allow-Origin': web } })
+    const retry = page.getByRole('button', { name: /^(?:Retry|Try again)$/i })
+
+    await page.addInitScript((url) => {
+      const fetchAsset = window.fetch
+      const observeFetch = (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === url) {
+          init?.signal?.addEventListener(
+            'abort',
+            () => performance.mark('attachment-read-aborted'),
+            { once: true }
+          )
+        }
+        return fetchAsset(input, init)
+      }
+      window.fetch = Object.assign(observeFetch, fetchAsset)
+    }, noteUrl)
+    await page.goto(detailUrl)
+    const consent = page.getByRole('button', { name: 'Reject non-essential' })
+    if (await consent.isVisible()) await activate(consent)
+    await expect(banner).toHaveAttribute('aria-expanded', 'false')
+    const release = Promise.withResolvers<void>()
+    let responseHeld = false
+    await context.route(noteUrl, async (route) => {
+      responseHeld = true
+      await release.promise
+      await route.continue().catch(() => undefined)
+    })
+    try {
+      await activate(banner)
+      await expect.poll(() => responseHeld).toBe(true)
+      await expect(root).toHaveAttribute('data-attachment-expanded', 'true')
+      await expect(workspace).toHaveCSS('transition-duration', '0s')
+      expect(
+        await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+      ).toBe(true)
+      await activate(banner)
+      await expect(panel).toHaveCount(0)
+      await expect(banner).toHaveAttribute('aria-expanded', 'false')
+      await expect
+        .poll(() =>
+          page.evaluate(() => performance.getEntriesByName('attachment-read-aborted').length)
+        )
+        .toBe(1)
+    } finally {
+      release.resolve()
+      await context.unroute(noteUrl)
+    }
+    await expect(note).toHaveCount(0)
+    await capture(page, profile, '10-cancelled', title)
+
+    await context.route(indexUrl, (route) => status(route, 503), { times: 1 })
+    await page.reload()
+    await activate(banner)
+    await expect(retry).toBeVisible()
+    await capture(page, profile, '11-index-retry', retry)
+    await activate(retry)
+    await expect(note).toBeVisible()
+    await capture(page, profile, '12-retry-recovered', note)
+
+    const textUrl = network.asset(fileName.text)
+    await context.route(textUrl, async (route) => {
+      const response = await route.fetch()
+      const body = await response.body()
+      expect(body.toString()).toBe(observations)
+      body[0] = 'X'.charCodeAt(0)
+      await route.fulfill({ response, body })
+    })
+    await activate(file(fileName.text))
+    await expect(page.getByRole('alert').filter({ hasText: /verify|check/i })).toBeVisible()
+    await expect(panel.getByText(observations, { exact: true })).toHaveCount(0)
+    await expect(panel.getByText(/Xtation A:/)).toHaveCount(0)
+    expect(
+      network.assets().filter((asset) => asset === `attachment/${fileName.text}`)
+    ).toHaveLength(2)
+    expect(network.packages()).toEqual([])
+    const textDownload = panel.getByRole('link', { name: `Download ${fileName.text}` })
+    await expect(textDownload).toHaveCount(0)
+    await capture(page, profile, '13-integrity-error', panel)
+    await context.unroute(textUrl)
+    await activate(retry)
+    await expect(panel.getByText(observations, { exact: true })).toBeVisible()
+    await expect(textDownload).toBeVisible()
+
+    // A newly published file may reuse the selected filename with a different identity.
+    await context.route(indexUrl, async (route) => {
+      const response = await route.fetch()
+      const index = await response.json()
+      for (const entry of index.files) {
+        if (entry.name === fileName.text) entry.id = 'att_replacement'
+      }
+      await route.fulfill({ response, json: index })
+    })
+    await context.route(textUrl, (route) => route.fulfill({ body: `${observations} updated` }), {
+      times: 1
+    })
+    await activate(file(fileName.note))
+    await expect(note).toBeVisible()
+    await activate(file(fileName.text))
+    await expect(panel.getByRole('alert')).toContainText('no longer listed')
+    await expect(file(fileName.text)).toHaveAttribute('aria-pressed', 'false')
+    await expect(textDownload).toHaveCount(0)
+    await expect(panel.getByText(observations, { exact: true })).toHaveCount(0)
+    await activate(file(fileName.text))
+    await expect(panel.getByText(observations, { exact: true })).toBeVisible()
+    await context.unroute(indexUrl)
+
+    // A root file with the former name still belongs in Files when the introduction is absent.
+    await context.route(indexUrl, async (route) => {
+      const response = await route.fetch()
+      const index = await response.json()
+      await route.fulfill({
+        response,
+        json: {
+          ...index,
+          files: index.files.filter((file: { name: string }) => file.name !== fileName.note)
+        }
+      })
+    })
+    const ordinaryMarkdown = page
+      .getByRole('heading', { name: 'Files', exact: true })
+      .locator('..')
+      .getByRole('button', { name: fileName.ordinaryMarkdown, exact: true })
+    const supplementalNotes = panel.getByRole('heading', {
+      name: 'Supplementary field notes',
+      exact: true
+    })
+    await page.reload()
+    await activate(banner)
+    await expect(panel.getByText(observations, { exact: true })).toBeVisible()
+    await expect(ordinaryMarkdown).toHaveAttribute('aria-pressed', 'false')
+    await activate(ordinaryMarkdown)
+    await expect(supplementalNotes).toBeVisible()
+    await context.unroute(indexUrl)
+
+    await context.route(network.discovery, (route) => status(route, 403))
+    await page.reload()
+    await expect(banner).toHaveAttribute('aria-expanded', 'false')
+    await activate(banner)
+    const checkPackage = panel.getByRole('button', { name: 'Check the full package', exact: true })
+    await expect(checkPackage).toBeVisible()
+    expect(network.packages()).toEqual([])
+    expect(await packagesServed(api)).toBe(packageCount)
+    const assetsBeforeFallback = network.assets()
+    await capture(page, profile, '14-metadata-unavailable', checkPackage)
+    await activate(checkPackage)
+    await expect(note).toBeVisible()
+    expect(network.packages()).toEqual([fileName.archive])
+    expect(network.assets()).toEqual(assetsBeforeFallback)
+    expect(await packagesServed(api)).toBe(packageCount + 1)
+    await capture(page, profile, '15-whole-package-fallback', note)
+    await activate(ordinaryMarkdown)
+    await expect(supplementalNotes).toBeVisible()
+    expect(network.assets()).toEqual(assetsBeforeFallback)
+    expect(await packagesServed(api)).toBe(packageCount + 1)
+
+    const legacyPath = `${galleryPath}/legacy`
+    const legacyBase = `${api}/use-case-manifest/legacy/`
+    const legacyMetadata = `${legacyBase}extracted/manifest.json`
+    const legacyDiscovery = page.waitForResponse(legacyMetadata)
+    await page.goto(`${web}${legacyPath}`)
+    const legacyHeading = page.getByRole('heading', { level: 1, name: legacyTitle, exact: true })
+    await expect(legacyHeading).toBeVisible()
+    expect((await legacyDiscovery).status()).toBe(200)
+    await expect(banner).toHaveCount(0)
+    await expect(
+      page.getByRole('link', { name: 'Download research package' }).first()
+    ).toHaveAttribute('href', `${legacyBase}legacy.science`)
+    await capture(page, profile, '16-legacy', legacyHeading)
+
+    await context.route(legacyMetadata, (route) => status(route, 404))
+    await page.reload({ waitUntil: 'commit' })
+    const legacyArchive = page.waitForResponse(`${legacyBase}legacy.science`)
+    await activate(banner)
+    await expect(checkPackage).toBeVisible()
+    expect(await packagesServed(api)).toBe(packageCount + 1)
+    await activate(checkPackage)
+    expect((await legacyArchive).ok()).toBe(true)
+    const empty = panel.getByText('This case has no attachments.', { exact: true })
+    await expect(empty).toBeVisible()
+    expect(await packagesServed(api)).toBe(packageCount + 2)
+    await capture(page, profile, '17-legacy-package-empty', empty)
+
+    await context.unroute(legacyMetadata)
+    await activate(page.getByRole('link', { name: 'View the research session' }).first())
+    await expect(page).toHaveURL(`${web}${legacyPath}/replay`, { timeout: 30000 })
+    const composer = page.getByRole('region', { name: 'Import to Open-Science' })
+    await expect(composer).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toHaveCount(0)
+    expect(await packagesServed(api)).toBe(packageCount + 2)
+    await capture(page, profile, '18-legacy-replay', composer)
+  })
+}
+
+export async function verifyResizableCasePreview(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context, profile) => {
+      const page = await context.newPage()
+      await page.setViewportSize({ width: 1440, height: 650 })
+      const network = observeRainfall(context, api)
+      // Keep the file verifiable while exercising a note longer than the viewport.
+      const paragraphs = Array.from(
+        { length: 45 },
+        (_, i) => `Observation ${i + 1}. ${observations}`
+      ).join('\n\n')
+      const longName = 'Repeated rainfall measurements across all stations #1 100%.png'
+      const longNote = `# Monitoring stations\n\n${paragraphs}`
+      await context.route(network.asset(fileName.index), async (route) => {
+        const response = await route.fetch()
+        const index = await response.json()
+        const note = index.files.find((file: { name: string }) => file.name === fileName.note)
+        index.files.find((file: { name: string }) => file.name === fileName.image).name = longName
+        note.size = Buffer.byteLength(longNote)
+        note.sha256 = Bun.CryptoHasher.hash('sha256', longNote, 'hex')
+        await route.fulfill({ response, json: index })
+      })
+      await context.route(network.asset(fileName.note), (route) =>
+        route.fulfill({
+          body: longNote,
+          contentType: 'text/markdown',
+          headers: { 'Access-Control-Allow-Origin': web }
+        })
+      )
+      await page.goto(`${web}${detailPath}`)
+      const { banner, panel, note } = attachmentControls(page, profile)
+      const consent = page.getByRole('button', { name: 'Reject non-essential' })
+      if (await consent.isVisible()) await consent.click()
+      await banner.click()
+      await expect(note).toBeVisible()
+      const handle = page.getByRole('separator', { name: 'Resize attachment preview' })
+      const header = await bounds(page.locator('header[data-nav]'))
+      const top = header.y + header.height
+      const viewportHeight = await page.evaluate(() => window.innerHeight)
+      await banner.evaluate(
+        (el, top) => window.scrollBy(0, el.getBoundingClientRect().top - top),
+        top
+      )
+      const edgeGap = 8
+      const checkDock = async () => {
+        await expect
+          .poll(async () => Math.abs((await bounds(panel)).y - top - edgeGap))
+          .toBeLessThanOrEqual(1)
+        const box = await bounds(panel)
+        expect(Math.abs(viewportHeight - box.y - box.height - edgeGap)).toBeLessThanOrEqual(1)
+      }
+      await checkDock()
+      const heightHandle = page.getByRole('separator', { name: 'Resize attachment list height' })
+      const list = page.getByRole('region', { name: 'Session package attachments' })
+      const initial = await bounds(list)
+      const preview = await bounds(panel)
+      expect(initial.width / (initial.width + preview.width)).toBeCloseTo(0.6, 2)
+      await capture(page, profile, '10-docked')
+      const longRow = list.getByRole('button', { name: longName, exact: true })
+      await expect(longRow).toHaveAttribute('title', longName)
+      const ending = longRow.getByText('100%.png', { exact: true })
+      await expect(ending).toBeVisible()
+      expect(
+        await ending.evaluate((element) => {
+          const prefix = element.previousElementSibling
+          const size = element.closest('button')?.querySelector('small')
+          return (
+            size &&
+            prefix &&
+            prefix.clientWidth > 0 &&
+            prefix.scrollWidth > prefix.clientWidth &&
+            element.scrollWidth <= element.clientWidth &&
+            element.getBoundingClientRect().bottom <= size.getBoundingClientRect().top + 1
+          )
+        })
+      ).toBe(true)
+      const grip = await bounds(heightHandle)
+      const gripX = grip.x + grip.width / 2
+      const gripY = grip.y + grip.height / 2
+      await page.mouse.move(gripX, gripY)
+      await page.mouse.down()
+      await page.mouse.move(gripX, gripY - 80, { steps: 8 })
+      await page.mouse.up()
+      await expect.poll(async () => (await bounds(list)).height).toBeCloseTo(initial.height - 80, 0)
+      expect((await bounds(panel)).width).toBeCloseTo(preview.width, 0)
+      await heightHandle.press('ArrowDown')
+      await expect.poll(async () => (await bounds(list)).height).toBeCloseTo(initial.height - 56, 0)
+      await checkDock()
+      await capture(page, profile, '12-list-height')
+      const leftBox = await bounds(banner)
+      await page.mouse.move(leftBox.x + 12, top + 12)
+      await page.mouse.wheel(0, 100)
+      await expect.poll(async () => (await bounds(banner)).y).toBeLessThan(top - 30)
+      await checkDock()
+      const panelBox = await bounds(panel)
+      const pageY = await page.evaluate(() => window.scrollY)
+      const noteY = (await bounds(note)).y
+      await page.mouse.move(panelBox.x + 30, top + 200)
+      await page.mouse.wheel(0, 210)
+      await expect.poll(async () => (await bounds(note)).y).toBeLessThan(noteY - 80)
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageY)
+      await checkDock()
+      const divider = await bounds(handle)
+      const x = divider.x + divider.width / 2
+      await page.mouse.move(x, top + 150)
+      await page.mouse.down()
+      await page.mouse.move(x + 90, top + 150, { steps: 12 })
+      await page.mouse.up()
+      await expect.poll(async () => (await bounds(panel)).width).toBeLessThan(panelBox.width - 65)
+      await checkDock()
+      await capture(page, profile, '11-resized')
+      const resized = (await bounds(panel)).width
+      await handle.evaluate((el: HTMLElement) => el.focus({ preventScroll: true }))
+      await handle.press('ArrowLeft')
+      await expect.poll(async () => (await bounds(panel)).width).toBeGreaterThan(resized + 1)
+      await page.setViewportSize({ width: 393, height: 727 })
+      await expect(handle).toHaveCount(0)
+      await expect(note).toBeVisible()
+      expect((await bounds(panel)).y).toBeGreaterThan((await bounds(banner)).y)
+      await page.setViewportSize({ width: 1440, height: 650 })
+      await expect(handle).toBeVisible()
+      await expect(note).toBeVisible()
+      await panel.getByRole('button', { name: 'Close attachment preview' }).click()
+      await expect(handle).toHaveCount(0)
+      await expect(heightHandle).toHaveCount(0)
+      await expect(banner).toBeFocused()
+    },
+    ['desktop']
+  )
+}
+
+export async function verifyNativeAttachmentJourney(
+  web: string,
+  api: string,
+  surface: 'detail' | 'replay',
+  source: 'extracted' | 'archive'
+) {
+  await withOfficialCases(web, api, async (context, profile) => {
+    const page = await context.newPage()
+    const detail = surface === 'detail'
+    const archive = source === 'archive'
+    const slug = 'native-4874'
+    const archiveName = `${slug}.science`
+    const base = `${api}/use-case-manifest/${slug}/`
+    const url = `${web}${galleryPath}/${slug}${detail ? '' : '/replay'}`
+    const csv = '测量 #1 50%.csv'
+    const activate = (locator: Locator) => (profile === 'mobile' ? locator.tap() : locator.click())
+    const requests: string[] = []
+    context.on('request', (request) => {
+      if (!request.serviceWorker() && request.url().startsWith(base))
+        requests.push(request.url().slice(base.length))
+    })
+    const attachmentRequests = () => requests.filter((path) => path.startsWith('attachment/'))
+    const packageCount = await packagesServed(api)
+    if (archive) {
+      // Detail retains a manual check when discovery is missing. Replay falls back
+      // when its extracted session is unavailable.
+      const unavailable = detail ? 'extracted/manifest.json' : 'extracted/session.json'
+      await context.route(base + unavailable, (route) =>
+        route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
+      )
+    }
+    const [discoveryResponse] = await Promise.all([
+      detail ? page.waitForResponse(`${base}extracted/manifest.json`) : undefined,
+      page.goto(url, { waitUntil: 'domcontentloaded' })
+    ])
+    if (discoveryResponse) expect(discoveryResponse.status()).toBe(archive ? 404 : 200)
+    const consent = page.getByRole('button', { name: 'Reject non-essential' })
+    if (await consent.isVisible()) await activate(consent)
+
+    const banner = page.getByRole('button', {
+      name: detail ? 'Session package attachments' : 'Attachments',
+      exact: true
+    })
+    await expect(banner).toBeVisible()
+    expect(attachmentRequests()).toEqual([])
+    expect(await packagesServed(api)).toBe(packageCount + Number(!detail && archive))
+    await activate(banner)
+    if (detail && archive) {
+      const fallback = page.getByRole('button', { name: 'Check the full package' })
+      await expect(fallback).toBeVisible()
+      expect(await packagesServed(api)).toBe(packageCount)
+      await activate(fallback)
+    }
+
+    const note = page.getByRole('heading', { name: 'Native package introduction', exact: true })
+    if (!detail)
+      await activate(page.getByRole('button', { name: 'Preview introduction.md', exact: true }))
+    await expect(note).toBeVisible()
+    for (const name of ['Fieldwork / Measurements', 'Laboratory / Measurements']) {
+      await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+    }
+    for (const [kind, name] of [
+      ['Skill', 'native-skill.zip'],
+      ['Connector', 'native-connector.json'],
+      ['Specialist', 'native-specialist.zip']
+    ]) {
+      const heading = detail ? `${kind}s` : kind
+      const group = page.getByRole('heading', { name: heading, exact: true }).locator('..')
+      await expect(group.getByRole('listitem').filter({ hasText: name })).toBeVisible()
+    }
+    const reference = page.getByRole('listitem').filter({ hasText: 'Native catalog reference' })
+    await expect(reference).toContainText('Reference only')
+    await expect(reference.locator('a, button')).toHaveCount(0)
+    await expect(
+      page.getByText('Catalog reference in note (Reference only)', { exact: true })
+    ).toBeVisible()
+    await expect(page.getByRole('button', { name: /Catalog reference in note/ })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /Catalog reference in note/ })).toHaveCount(0)
+    expect(attachmentRequests()).toEqual(
+      archive ? [] : ['attachment/attachment.json', 'attachment/introduction.md']
+    )
+
+    const resource = page.getByRole('button', { name: 'Native connector data', exact: true })
+    if (detail) {
+      await activate(resource)
+      await expect(
+        page.getByText('This file cannot be previewed here. Download it to view it.')
+      ).toBeVisible()
+    }
+    const [saved] = await Promise.all([
+      page.waitForEvent('download'),
+      activate(
+        detail ? page.getByRole('link', { name: 'Download native-connector.json' }) : resource
+      )
+    ])
+    expect(saved.suggestedFilename()).toBe('native-connector.json')
+    expect(await Bun.file(await saved.path()).json()).toEqual({
+      id: 'native-connector',
+      description: 'Reference station connector'
+    })
+    await saved.delete()
+
+    if (detail) await activate(page.getByRole('button', { name: 'Back', exact: true }))
+    await activate(page.getByRole('button', { name: 'Native measurements', exact: true }))
+    if (detail) {
+      await expect(page.getByRole('row', { name: 'Field-A 42' })).toBeVisible()
+    } else {
+      const panel = page.getByRole('region', { name: 'Research package attachments' })
+      await expect(panel.locator('pre')).toContainText('Field-A,42')
+    }
+
+    expect([...new Set(attachmentRequests())]).toEqual(
+      archive
+        ? []
+        : [
+            'attachment/attachment.json',
+            'attachment/introduction.md',
+            'attachment/native-connector.json',
+            `attachment/${encodeURIComponent(csv)}`
+          ]
+    )
+    expect(requests.filter((path) => path === archiveName)).toHaveLength(Number(archive))
+    expect(await packagesServed(api)).toBe(packageCount + Number(archive))
+    await expect(page).toHaveURL(url)
+  })
+}
+
+export async function verifyCaseDetailAttachmentIdentity(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context) => {
+      const page = await context.newPage()
+      const base = `${api}/use-case-manifest/rainfall/`
+      const discovery = `${base}extracted/manifest.json`
+      const index = `${base}attachment/attachment.json`
+      await context.route(index, (route) =>
+        route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
+      )
+      await page.goto(`${web}${detailPath}`)
+      await page.getByRole('button', { name: 'Session package attachments', exact: true }).click()
+      const panel = page.getByRole('region', { name: 'Attachment preview' })
+      const alert = panel.getByRole('alert')
+      const retry = panel.getByRole('button', { name: 'Retry', exact: true })
+      await expect(alert).toContainText('Could not load the attachment list')
+      await context.unroute(index)
+
+      let fetchedReplacement = false
+      await context.route(index, async (route) => {
+        fetchedReplacement = true
+        const response = await route.fetch()
+        await route.fulfill({ response, json: { ...(await response.json()), sessionId: 'other' } })
+      })
+      await context.route(discovery, async (route) => {
+        const response = await route.fetch()
+        const manifest = await response.json()
+        manifest.source.sessionId = 'other'
+        await route.fulfill({ response, json: manifest })
+      })
+      await Promise.all([page.waitForResponse(discovery), retry.click()])
+      await expect(alert).toContainText('Could not load the attachment list')
+      expect(fetchedReplacement).toBe(false)
+
+      await context.unroute(discovery)
+      await context.unroute(index)
+      await retry.click()
+      await expect(panel.getByRole('heading', { name: 'Monitoring stations' })).toBeVisible()
+    },
+    ['desktop']
+  )
+}
