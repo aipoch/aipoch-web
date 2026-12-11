@@ -49,7 +49,8 @@ export function OpenScienceHero({ releaseManifest }: { releaseManifest: Download
             >
               .science package
             </a>{' '}
-            so others can inspect the research record. In the desktop app, create a narrated
+            so others can review the read-only record and create a writable fork to continue the
+            research. In the desktop app, create a narrated
             Research Film from a completed conversation to show how the work unfolded. Explore{' '}
             <a
               href="https://aipoch.com/open-science/use-cases"

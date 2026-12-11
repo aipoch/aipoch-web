@@ -31,7 +31,7 @@ test('server-renders gallery structured data from visible page content', async (
     url: 'https://aipoch.com/open-science/use-cases',
     name: 'Use Case Gallery',
     description:
-      'Explore selected .science research packages and see how research questions become inspectable outputs through connected workflows of data, code, evidence, and conversation.'
+      'Explore AIPOCH Open-Science use cases and see how a .science research handoff package can share selected records and evidence behind a result.'
   })
 })
 
