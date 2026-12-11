@@ -19,7 +19,7 @@ import { fetchOpenScienceWikiSitemap } from '@/service/wiki-sitemap'
 
 const AGENT_SKILLS_LAST_MODIFIED = '2026-09-11'
 const OPEN_SCIENCE_DOWNLOAD_LAST_MODIFIED = '2026-11-25'
-const OPEN_SCIENCE_USE_CASES_LAST_MODIFIED = '2026-12-04'
+const OPEN_SCIENCE_USE_CASES_LAST_MODIFIED = '2026-12-10'
 const OPEN_SCIENCE_CASE_DETAIL_LAST_MODIFIED = '2026-12-10'
 const UPDATED_LAB_ENTRIES = new Set([
   'invariant-subspace-laboratory',
@@ -30,6 +30,7 @@ const UPDATED_LAB_ENTRIES = new Set([
   'riemann-classroom'
 ])
 const GUIDED_LAB_LAST_MODIFIED = '2026-11-25'
+const GUIDED_LAB_OVERVIEW_LAST_MODIFIED = '2026-12-10'
 const INVARIANT_SUBSPACE_PUBLICATION_DATE = '2026-12-03'
 const OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED = '2026-12-10'
 const AGENT_SKILLS_LIST_LAST_MODIFIED = '2026-09-23'
@@ -207,7 +208,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           useCase.slug === 'invariant-subspace-laboratory'
             ? INVARIANT_SUBSPACE_PUBLICATION_DATE
             : undefined,
-          useCase.labManifestUrl ? undefined : OPEN_SCIENCE_CASE_DETAIL_LAST_MODIFIED,
+          useCase.labManifestUrl
+            ? GUIDED_LAB_OVERVIEW_LAST_MODIFIED
+            : OPEN_SCIENCE_CASE_DETAIL_LAST_MODIFIED,
           UPDATED_LAB_ENTRIES.has(useCase.slug) ? '2026-12-04' : undefined,
           useCase.labManifestUrl
             ? GUIDED_LAB_LAST_MODIFIED

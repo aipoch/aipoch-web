@@ -3,7 +3,18 @@ import { parseUseCaseVideo } from './use-case-video'
 
 type ScheduleAfterResponse = (task: () => Promise<void>) => unknown
 type Snapshot = { entries: UseCaseManifestEntry[]; etag: string | null }
+type ManifestState = {
+  snapshot?: Snapshot
+  initialLoad?: Promise<Snapshot>
+  queuedRefresh?: { expiresAt: number }
+}
 const LOG_PREFIX = '[use-case-manifest]'
+const QUEUED_REFRESH_MAX_AGE_MS = 30_000
+
+// Route bundles and replacement readers can share the same active source.
+const runtime = globalThis as typeof globalThis & {
+  __aipochActiveUseCaseManifests?: Map<string, ManifestState>
+}
 
 // Only schema paths, expectations and value types are safe to include in diagnostics.
 class ManifestValidationError extends Error {
@@ -80,7 +91,7 @@ export const parseUseCaseManifest = (
     names.add(item.name)
     const resourceUrl = (resource: UseCaseManifestResource) =>
       new URL(`${item.name}/${encodeURIComponent(resource.file_name)}`, base).href
-    const cover = resource(item.cover, `${path}.cover`)
+    const cover = item.cover === undefined ? undefined : resource(item.cover, `${path}.cover`)
     const archive = resource(item.case, `${path}.case`)
     const releaseUrl = record(item.case, `${path}.case`).release_url
     if (typeof releaseUrl !== 'string')
@@ -125,7 +136,7 @@ export const parseUseCaseManifest = (
             ...(catalogLabel ? { catalog: catalogLabel } : {}),
             ...(catalogKey ? { catalogKey } : {})
           }),
-      preview: { image: resourceUrl(cover) },
+      ...(cover && { preview: { image: resourceUrl(cover) } }),
       ...(typeof revision === 'string' &&
         /^[0-9a-f]{40}$/.test(revision) && {
           labManifestUrl: new URL(`${item.name}/experience/${revision}/lab.json`, base).href
@@ -219,26 +230,27 @@ const errorSummary = (error: unknown) => {
   return { errorType, ...(code ? { errorCode: code } : {}) }
 }
 
-/** One cache per manifest source in a server runtime; no TTL or eviction timer. */
+/** One cache per manifest source in a server runtime; snapshots have no TTL or eviction timer. */
 export const createUseCaseManifestCache = (url: string) => {
-  httpUrl(url)
-  let snapshot: Snapshot | undefined
-  let inFlight: Promise<Snapshot> | undefined
-  let completedChecks = 0
+  const source = httpUrl(url).href
+  runtime.__aipochActiveUseCaseManifests ??= new Map()
+  const activeSources = runtime.__aipochActiveUseCaseManifests
+  let state: ManifestState = {}
 
-  const download = async (): Promise<Snapshot> => {
+  const download = async (cache: ManifestState): Promise<Snapshot> => {
     const startedAt = Date.now()
     let httpStatus: number | undefined
     let failureStage: 'request' | 'http' | 'json' | 'validation' = 'request'
-    const headers: Record<string, string> = snapshot?.etag ? { 'If-None-Match': snapshot.etag } : {}
+    const previous = cache.snapshot
+    const headers: Record<string, string> = previous?.etag ? { 'If-None-Match': previous.etag } : {}
     // biome-ignore lint/suspicious/noConsole: Manifest diagnostics are intentionally console-only.
     console.info(
       LOG_PREFIX,
       'fetch.start',
       JSON.stringify({
-        cacheStatus: snapshot ? 'hit' : 'miss',
-        etag: snapshot?.etag ?? null,
-        conditional: Boolean(snapshot?.etag)
+        cacheStatus: previous ? 'hit' : 'miss',
+        etag: previous?.etag ?? null,
+        conditional: Boolean(previous?.etag)
       })
     )
     try {
@@ -250,28 +262,28 @@ export const createUseCaseManifestCache = (url: string) => {
       httpStatus = response.status
       failureStage = 'http'
       if (response.status === 304) {
-        if (!snapshot?.etag) throw new Error('Unexpected 304 without a cached validator')
+        if (!previous?.etag) throw new Error('Unexpected 304 without a cached validator')
         // biome-ignore lint/suspicious/noConsole: Manifest diagnostics are intentionally console-only.
         console.info(
           LOG_PREFIX,
           'cache.unchanged',
           JSON.stringify({
             cacheStatus: 'unchanged',
-            ...snapshotSummary(snapshot),
+            ...snapshotSummary(previous),
             httpStatus,
             durationMs: Date.now() - startedAt
           })
         )
-        return snapshot
+        return previous
       }
       if (response.status !== 200) throw new Error(`Manifest HTTP ${response.status}`)
       failureStage = 'json'
       const value = await response.json()
       failureStage = 'validation'
       const entries = parseUseCaseManifest(value, url)
-      const previous = snapshot
       // Publish only a fully validated snapshot with the validator from this GET.
-      snapshot = { entries, etag: response.headers.get('etag') }
+      const snapshot = { entries, etag: response.headers.get('etag') }
+      cache.snapshot = snapshot
       // biome-ignore lint/suspicious/noConsole: Manifest diagnostics are intentionally console-only.
       console.info(
         LOG_PREFIX,
@@ -287,6 +299,7 @@ export const createUseCaseManifestCache = (url: string) => {
       )
       return snapshot
     } catch (error) {
+      const snapshot = cache.snapshot
       const summary = errorSummary(error)
       let errorMessage = {
         request: 'Manifest request failed',
@@ -330,17 +343,11 @@ export const createUseCaseManifestCache = (url: string) => {
     }
   }
 
-  const refresh = (): Promise<Snapshot> => {
-    if (inFlight) return inFlight
-    inFlight = download().finally(() => {
-      completedChecks += 1
-      inFlight = undefined
-    })
-    return inFlight
-  }
-
   const read = async (schedule: ScheduleAfterResponse): Promise<UseCaseManifestEntry[]> => {
-    const current = snapshot
+    const active = activeSources.get(source)
+    const cache = active ?? state
+    state = cache
+    const current = cache.snapshot
     if (!current) {
       // biome-ignore lint/suspicious/noConsole: Manifest diagnostics are intentionally console-only.
       console.info(
@@ -348,7 +355,12 @@ export const createUseCaseManifestCache = (url: string) => {
         'cache.miss',
         JSON.stringify({ cacheStatus: 'miss', ...snapshotSummary(undefined) })
       )
-      return (await refresh()).entries
+      activeSources.set(source, cache)
+      cache.initialLoad ??= download(cache).finally(() => {
+        cache.initialLoad = undefined
+        activeSources.delete(source)
+      })
+      return (await cache.initialLoad).entries
     }
     // biome-ignore lint/suspicious/noConsole: Manifest diagnostics are intentionally console-only.
     console.info(
@@ -356,16 +368,34 @@ export const createUseCaseManifestCache = (url: string) => {
       'cache.hit',
       JSON.stringify({ cacheStatus: 'hit', ...snapshotSummary(current) })
     )
-    const observedChecks = completedChecks
-    schedule(async () => {
-      // Delayed callbacks from the same request wave need not check twice.
-      if (completedChecks !== observedChecks) return
-      try {
-        await refresh()
-      } catch {
-        // download() logged the failure; a later request retries without a TTL.
+    const now = performance.now()
+    const pending = cache.queuedRefresh
+    // A later read can replace an abandoned callback. Active downloads still own the source.
+    if (active && (!pending || pending.expiresAt > now)) return current.entries
+
+    // Reserve the source before registration so concurrent readers share the queued refresh.
+    const queued = { expiresAt: now + QUEUED_REFRESH_MAX_AGE_MS }
+    cache.queuedRefresh = queued
+    activeSources.set(source, cache)
+    try {
+      schedule(async () => {
+        if (cache.queuedRefresh !== queued) return
+        cache.queuedRefresh = undefined
+        try {
+          await download(cache)
+        } catch {
+          // download() logged the failure; a later request retries without a TTL.
+        } finally {
+          activeSources.delete(source)
+        }
+      })
+    } catch (error) {
+      if (cache.queuedRefresh === queued) {
+        cache.queuedRefresh = undefined
+        activeSources.delete(source)
       }
-    })
+      throw error
+    }
     return current.entries
   }
   return { read }

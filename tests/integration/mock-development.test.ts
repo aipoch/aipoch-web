@@ -98,19 +98,35 @@ describe('mock development end to end', () => {
       await update({ mode: 'labs', replayChunkDelayMs: 45 })
       const page = await browser.newPage({ reducedMotion: 'reduce' })
       const gallery = `${web}/open-science/use-cases`
+      const stats = async () => await (await fetch(controls)).json()
       await browserExpect
         .poll(async () => (await renderedHtml(await fetch(gallery))).includes('Guided 3D labs'))
         .toBe(true)
+      expect(await stats()).toMatchObject({ labDescriptorRequests: 0, labHeadRequests: 0 })
+      const mediaRequests: string[] = []
+      page.on('request', (request) => {
+        const { pathname, search } = new URL(request.url())
+        if (pathname.endsWith('/lab-media') || pathname.endsWith('.mp4'))
+          mediaRequests.push(pathname + search)
+      })
       await page.goto(gallery)
       const region = page.getByRole('region', { name: 'Guided 3D labs' })
-      const consent = page.getByRole('button', { name: 'Reject non-essential' })
-      if (await consent.isVisible()) await consent.click()
       await browserExpect(region.locator('a[data-slot]:not([inert])')).toHaveCount(5)
       await browserExpect(
         region.getByRole('heading', { name: '3D Labs', exact: true })
       ).toHaveCount(0)
       const caption = region.getByRole('heading').getByRole('link')
       const first = await caption.getAttribute('href')
+      const active = region.locator('[data-slot="0"]')
+      await browserExpect(active.locator('img[src$="/lab-opening.svg"]')).toHaveAttribute(
+        'data-loaded',
+        'true'
+      )
+      expect(mediaRequests).toEqual([`${first}/lab-media?revision=${'a'.repeat(40)}`])
+      expect(await stats()).toMatchObject({ labDescriptorRequests: 1, labHeadRequests: 0 })
+      const consent = page.getByRole('button', { name: 'Reject non-essential' })
+      if (await consent.isVisible()) await consent.click()
+      await page.mouse.move(0, 0)
       const visited = new Set<string | null>()
       for (let step = 0; step < 6; step++) {
         visited.add(await caption.getAttribute('href'))
@@ -123,9 +139,12 @@ describe('mock development end to end', () => {
       if (!destination) throw Error('Missing lab destination')
       await side.focus()
       await side.press('Enter')
-      const active = region.locator('[data-slot="0"]')
       await browserExpect(active).toHaveAttribute('href', destination)
-      const activeTitle = await region.getByRole('heading').getByRole('link').getAttribute('title')
+      await browserExpect(caption).toHaveAttribute(
+        'href',
+        new URL(destination, web).pathname.replace(/\/open-lab$/, '')
+      )
+      const activeTitle = await caption.getAttribute('title')
       if (!activeTitle) throw new Error('Missing active project title')
       const listCard = page
         .getByRole('region', { name: 'Use case gallery' })
@@ -135,18 +154,20 @@ describe('mock development end to end', () => {
         /\/experience\/[a-f0-9]{40}\/index\.html$/
       )
       await browserExpect(listCard).toHaveAttribute('target', '_blank')
-      await browserExpect(active.locator('img')).toHaveAttribute('src', /lab-opening\.svg$/)
+      const screenshot = active.locator('img[src$="/lab-opening.svg"]')
+      await browserExpect(screenshot).toHaveAttribute('data-loaded', 'true')
       expect(await listCard.locator('img').getAttribute('src')).not.toBe(
-        await active.locator('img').getAttribute('src')
+        await screenshot.getAttribute('src')
       )
       await browserExpect(region.getByText('Explore', { exact: true })).toHaveCount(1)
       const opened = page.waitForEvent('popup')
       await active.getByText('Explore', { exact: true }).click()
       const labPage = await opened
-      await browserExpect(labPage).toHaveURL(web + destination)
+      await browserExpect(labPage).toHaveURL(
+        `${web}${new URL(destination, web).pathname.replace(/\/open-lab$/, '')}?labRevision=${'a'.repeat(40)}`
+      )
       await browserExpect(page).toHaveURL(gallery)
-      const stats = async () => (await (await fetch(controls)).json()).packageRequests
-      const initial = await stats()
+      const initial = (await stats()).packageRequests
       const promptRequests: string[] = []
       labPage.on('request', (request) => {
         if (new URL(request.url()).pathname.endsWith('/prompt.txt'))
@@ -187,7 +208,7 @@ describe('mock development end to end', () => {
       await browserExpect(instructions).toBeVisible()
       await browserExpect(instructions).not.toBeEditable()
       await browserExpect(instructions).toHaveCSS('resize', 'none')
-      expect(await stats()).toBe(initial)
+      expect((await stats()).packageRequests).toBe(initial)
       await dialog.getByRole('button', { name: 'Download .science' }).click()
       await browserExpect(dialog.getByRole('progressbar')).toBeVisible()
       const saved = labPage.waitForEvent('download')
@@ -199,7 +220,7 @@ describe('mock development end to end', () => {
       await labPage.reload()
       await labPage.getByRole('button', { name: 'Project', exact: true }).click()
       await browserExpect(dialog.getByRole('button', { name: 'Save to device' })).toBeVisible()
-      expect(await stats()).toBe(initial + 1)
+      expect((await stats()).packageRequests).toBe(initial + 1)
       expect(promptRequests).toHaveLength(0)
     } finally {
       await browser.close()
@@ -217,7 +238,10 @@ describe('mock development end to end', () => {
   test('opens a versioned standalone lab directly and keeps its project on the case page', async () => {
     const controls = `${api}/__mock/use-case-manifest`
     const update = (mode: string) =>
-      fetch(controls, { method: 'PUT', body: JSON.stringify({ mode }) })
+      fetch(controls, {
+        method: 'PUT',
+        body: JSON.stringify({ mode, labRevision: 'b'.repeat(40) })
+      })
     const browser = await chromium.launch()
     try {
       await update('standalone-labs')
@@ -228,15 +252,19 @@ describe('mock development end to end', () => {
       const page = await browser.newPage({ reducedMotion: 'reduce' })
       await page.goto(gallery)
       const region = page.getByRole('region', { name: 'Guided 3D labs' })
-      const explore = region.locator('[data-slot="0"]')
-      const url = await explore.getAttribute('href')
-      expect(url).toMatch(/\/experience\/[a-f0-9]{40}\/index\.html$/)
-      await page.goto(
-        new URL(
-          (await region.getByRole('heading').getByRole('link').getAttribute('href')) ?? '',
-          web
-        ).href
-      )
+      const detail = await region.getByRole('heading').getByRole('link').getAttribute('href')
+      if (!detail) throw new Error('Missing lab detail link')
+      const route = `${detail}/open-lab?revision=${'b'.repeat(40)}`
+      await browserExpect(region.locator('[data-slot="0"]')).toHaveAttribute('href', route)
+      const crawler = await browser.newPage({ javaScriptEnabled: false })
+      await crawler.goto(gallery)
+      const openWithoutJavaScript = crawler.waitForEvent('popup')
+      await crawler.locator('[data-slot="0"]').click()
+      const rawLab = await openWithoutJavaScript
+      await browserExpect(rawLab).toHaveURL(/\/experience\/[a-f0-9]{40}\/index\.html$/)
+      const url = rawLab.url()
+      await crawler.context().close()
+      await page.goto(new URL(detail, web).href)
       await browserExpect(page.locator('main iframe')).toHaveCount(0)
       await browserExpect(
         page.getByRole('link', { name: 'Open 3D lab in a new tab' })
@@ -244,24 +272,31 @@ describe('mock development end to end', () => {
       await page.getByRole('button', { name: 'Project', exact: true }).click()
       await browserExpect(page.getByRole('button', { name: 'Download .science' })).toBeVisible()
 
-      if (!url) throw new Error('Missing published lab URL')
       await page.goto(`${gallery}?category=3-d-lab`)
       const gridCard = page.getByTestId('use-case-grid').locator(`a[href="${url}"]`)
       await browserExpect(gridCard).toHaveAttribute('target', '_blank')
       const cards = page.getByTestId('use-case-grid').getByRole('link')
-      for (const [index, filename] of ['introduction-preview.mp4', 'introduction.mp4'].entries()) {
-        const card = cards.nth(index)
-        await card.hover()
-        const preview = card.locator('video')
-        await browserExpect(preview).toHaveAttribute('src', new RegExp(`/${filename}$`))
-        await browserExpect
-          .poll(() =>
-            preview.evaluate((v) => v instanceof HTMLVideoElement && v.muted && v.currentTime > 0)
+      await browserExpect(page.getByTestId('use-case-grid').locator('video')).toHaveCount(0)
+      const firstCard = cards.nth(0)
+      const compactPreview = firstCard.locator('video')
+      await firstCard.hover()
+      await browserExpect(compactPreview).toHaveAttribute('src', /\/introduction-preview\.mp4$/)
+      await browserExpect
+        .poll(() =>
+          compactPreview.evaluate(
+            (video) => video instanceof HTMLVideoElement && video.muted && video.currentTime > 0
           )
-          .toBe(true)
-        await page.mouse.move(0, 0)
-        await browserExpect(preview).toHaveCount(0)
-      }
+        )
+        .toBe(true)
+      await page.mouse.move(0, 0)
+      await browserExpect(compactPreview).toHaveCount(0)
+      await firstCard.focus()
+      await firstCard.press('Tab')
+      const nextCard = cards.nth(1)
+      await browserExpect(nextCard).toBeFocused()
+      await browserExpect(nextCard.locator('video')).toHaveAttribute('src', /\/introduction\.mp4$/)
+      await nextCard.press('Tab')
+      await browserExpect(nextCard.locator('video')).toHaveCount(0)
       const opened = page.waitForEvent('popup')
       await gridCard.click()
       const standalone = await opened
@@ -292,6 +327,186 @@ describe('mock development end to end', () => {
           )
         )
         .toBe(false)
+    }
+  }, 90000)
+
+  test('keeps the server-rendered gallery in place through delayed Lab failures', async () => {
+    const controls = `${api}/__mock/use-case-manifest`
+    const update = (body: object) => fetch(controls, { method: 'PUT', body: JSON.stringify(body) })
+    const stats = async () => await (await fetch(controls)).json()
+    const gallery = `${web}/open-science/use-cases`
+    const browser = await chromium.launch()
+    try {
+      await update({
+        mode: 'labs',
+        labDescriptorMode: 'error',
+        labDescriptorDelayMs: 2000,
+        labRevision: 'c'.repeat(40),
+        labHeadMode: 'error',
+        labHeadDelayMs: 2000
+      })
+      let html = ''
+      await browserExpect
+        .poll(async () => {
+          html = await renderedHtml(await fetch(gallery))
+          return html.includes('Guided 3D labs')
+        })
+        .toBe(true)
+      expect(html).toContain('aria-label="Use case categories"')
+      expect(html).toContain('aria-label="Use case gallery"')
+      expect(html).not.toContain('lab-opening.svg')
+      expect(await stats()).toMatchObject({ labDescriptorRequests: 0, labHeadRequests: 0 })
+
+      for (const viewport of [
+        { width: 1280, height: 800 },
+        { width: 390, height: 844 }
+      ]) {
+        const page = await browser.newPage({ reducedMotion: 'reduce', viewport })
+        const media = page.waitForResponse((response) =>
+          new URL(response.url()).pathname.endsWith('/lab-media')
+        )
+        await page.goto(gallery, { waitUntil: 'domcontentloaded' })
+        await page.evaluate(async () => {
+          await document.fonts.ready
+        })
+        const carousel = page.getByRole('region', { name: 'Guided 3D labs' })
+        const categories = page.getByRole('list', { name: 'Use case categories' })
+        const categoryTop = () =>
+          categories.evaluate((element) => element.getBoundingClientRect().top + window.scrollY)
+        const initialTop = await categoryTop()
+        expect((await media).status()).toBe(503)
+        await browserExpect(carousel.locator('[data-slot="0"] img')).toHaveCount(1)
+        await browserExpect(carousel.locator('img[src$="/lab-opening.svg"]')).toHaveCount(0)
+        expect(await categoryTop()).toBe(initialTop)
+        await page.context().close()
+      }
+
+      const { labDescriptorRequests, labHeadRequests } = await stats()
+      expect(labDescriptorRequests).toBe(2)
+      expect(labHeadRequests).toBe(0)
+      const href = html.match(/href="([^"]+\/open-lab\?revision=[a-f0-9]{40})"/)?.[1]
+      if (!href) throw new Error('Missing Lab launch link')
+      const detail = await fetch(web + href)
+      expect(detail.redirected).toBe(true)
+      expect(detail.status).toBe(200)
+      expect(new URL(detail.url).pathname).toBe(
+        new URL(href, web).pathname.replace(/\/open-lab$/, '')
+      )
+      expect(await renderedHtml(detail)).toContain('id="lab-project-title"')
+      expect((await stats()).labHeadRequests).toBe(1)
+    } finally {
+      await browser.close()
+      await update({ mode: 'normal' })
+      await browserExpect
+        .poll(async () => (await renderedHtml(await fetch(gallery))).includes('Guided 3D labs'))
+        .toBe(false)
+    }
+  }, 90000)
+
+  test('finishes slow revisioned screenshots across autoplay without a second request', async () => {
+    const controls = `${api}/__mock/use-case-manifest`
+    const update = (body: object) => fetch(controls, { method: 'PUT', body: JSON.stringify(body) })
+    const gallery = `${web}/open-science/use-cases`
+    const browser = await chromium.launch()
+    try {
+      await update({
+        mode: 'labs',
+        labDescriptorDelayMs: 12_000,
+        labDescriptorDelaySlug: manifestSample[0].name
+      })
+      await browserExpect
+        .poll(async () => (await renderedHtml(await fetch(gallery))).includes('Guided 3D labs'))
+        .toBe(true)
+      const page = await browser.newPage({ reducedMotion: 'no-preference' })
+      const requests: string[] = []
+      page.on('request', (request) => {
+        const url = new URL(request.url())
+        if (url.pathname.endsWith('/lab-media')) requests.push(url.pathname + url.search)
+      })
+      const responses: string[] = []
+      page.on('response', (response) => {
+        const url = new URL(response.url())
+        if (url.pathname.endsWith('/lab-media')) responses.push(url.pathname + url.search)
+      })
+      await page.goto(gallery, { waitUntil: 'domcontentloaded' })
+      const carousel = page.getByRole('region', { name: 'Guided 3D labs' })
+      const caption = carousel.getByRole('heading').getByRole('link')
+      const first = await caption.getAttribute('href')
+      if (!first) throw new Error('Missing first Lab link')
+      const firstMedia = `${first}/lab-media?revision=${'a'.repeat(40)}`
+      await browserExpect(caption).not.toHaveAttribute('href', first, { timeout: 7000 })
+      // Keep the first response pending until the second slide has displayed its own screenshot.
+      await carousel.hover()
+      await browserExpect(
+        carousel.locator('[data-slot="0"] img[src$="/lab-opening.svg"]')
+      ).toHaveAttribute('data-loaded', 'true')
+      expect(responses).not.toContain(firstMedia)
+      await caption.press('ArrowLeft')
+      await browserExpect(caption).toHaveAttribute('href', first)
+      await browserExpect(
+        carousel.locator('[data-slot="0"] img[src$="/lab-opening.svg"]')
+      ).toHaveAttribute('data-loaded', 'true', { timeout: 15000 })
+      expect(requests.filter((path) => path === firstMedia)).toHaveLength(1)
+    } finally {
+      await browser.close()
+      await update({ mode: 'normal' })
+    }
+  }, 90000)
+
+  test('keeps an open gallery on its published revision when the catalog changes', async () => {
+    const controls = `${api}/__mock/use-case-manifest`
+    const gallery = `${web}/open-science/use-cases`
+    const publish = async (revision: string) => {
+      const result = await fetch(controls, {
+        method: 'PUT',
+        body: JSON.stringify({ mode: 'labs', labRevision: revision })
+      })
+      expect(result.ok).toBe(true)
+      await browserExpect
+        .poll(async () =>
+          (await renderedHtml(await fetch(gallery))).includes(`open-lab?revision=${revision}`)
+        )
+        .toBe(true)
+    }
+    const browser = await chromium.launch()
+    try {
+      const oldRevision = 'd'.repeat(40)
+      const newRevision = 'e'.repeat(40)
+      await publish(oldRevision)
+      const page = await browser.newPage({ reducedMotion: 'reduce' })
+      await page.goto(gallery)
+      const card = page.getByTestId('use-case-grid').getByRole('link').first()
+      const publishedEntry = await card.getAttribute('href')
+      if (!publishedEntry) throw new Error('Missing published entry')
+      expect(publishedEntry).toContain(`/experience/${oldRevision}/`)
+      const launch = await page.locator('[data-slot="0"]').getAttribute('href')
+      if (!launch) throw new Error('Missing versioned Lab link')
+      const beforeUpdate = await fetch(web + launch, { redirect: 'manual' })
+      const fallback = beforeUpdate.headers.get('location')
+      if (!fallback) throw new Error('Missing Lab fallback redirect')
+      await publish(newRevision)
+      const movedDetail = await renderedHtml(await fetch(new URL(fallback, web)))
+      expect(movedDetail).toContain('This Lab has been updated')
+      expect(movedDetail).not.toContain('id="lab-project-title"')
+      expect(await (await fetch(controls)).json()).toMatchObject({
+        labHeadRequests: 0,
+        labDescriptorRequests: 0
+      })
+      const staleMedia = page.waitForResponse((response) =>
+        response.url().endsWith(`/lab-media?revision=${oldRevision}`)
+      )
+      await card.hover()
+      expect((await staleMedia).status()).toBe(409)
+      await browserExpect(card.getByTestId('video-preview-hit-area')).toHaveCount(0)
+      await browserExpect(card.locator('video')).toHaveCount(0)
+      await browserExpect(card.locator('img')).toBeVisible()
+      await browserExpect(card).toHaveAttribute('href', publishedEntry)
+      const conflict = await fetch(web + launch)
+      expect(conflict.status).toBe(409)
+      expect(await conflict.text()).toContain('Open the case details')
+    } finally {
+      await browser.close()
+      await fetch(controls, { method: 'PUT', body: JSON.stringify({ mode: 'normal' }) })
     }
   }, 90000)
 

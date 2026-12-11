@@ -5,7 +5,7 @@ import { AIPOCH_WEBSITE_ID } from '@/lib/aipoch-organization'
 import { SITE_DOMAIN } from '@/lib/config'
 import { createPageMetadata } from '@/lib/page-metadata'
 import { guidedLabEntryUrl } from '@/lib/use-case-manifest'
-import { fetchGuidedLab, fetchUseCaseList } from '@/service/open-science-use-cases.server'
+import { fetchUseCaseList } from '@/service/open-science-use-cases.server'
 import { LabCarousel } from './_components/lab-carousel'
 import { UseCaseCategories } from './_components/use-case-categories'
 import { UseCaseGallery } from './_components/use-case-gallery'
@@ -58,30 +58,9 @@ type PageProps = {
 export default async function OpenScienceUseCasesPage({ searchParams }: PageProps) {
   const params = await searchParams
   const useCases = await fetchUseCaseList()
-  const featured = (useCases ?? []).flatMap((item) =>
-    item.labManifestUrl ? [{ ...item, labManifestUrl: item.labManifestUrl }] : []
+  const labs = (useCases ?? []).flatMap(({ labManifestUrl, slug, title, preview }) =>
+    labManifestUrl ? [{ slug, title, labManifestUrl, cover: preview?.image }] : []
   )
-  const previewUrls = new Map<string, string>()
-  const labs = (
-    await Promise.all(
-      featured.map(async (item) => {
-        const lab = await fetchGuidedLab(item.labManifestUrl)
-        if (lab.previewUrl) previewUrls.set(item.slug, lab.previewUrl)
-        // Older descriptors use the catalog cover for both placements.
-        const image = lab.screenshotUrl ?? item.preview?.image
-        return image
-          ? [
-              {
-                slug: item.slug,
-                title: item.title,
-                image,
-                directUrl: lab.standalone ? lab.entryUrl : undefined
-              }
-            ]
-          : []
-      })
-    )
-  ).flat()
   const loadFailed = useCases === null
 
   // Categories derive from the manifest catalog/catalog_name fields; counts
@@ -176,12 +155,9 @@ export default async function OpenScienceUseCasesPage({ searchParams }: PageProp
                 title,
                 preview,
                 opensInNewTab: Boolean(labManifestUrl),
-                labPreview:
+                labRecording:
                   catalogKey === '3-d-lab' && labManifestUrl
-                    ? {
-                        url: previewUrls.get(slug),
-                        recording: new URL('introduction.mp4', labManifestUrl).href
-                      }
+                    ? new URL('introduction.mp4', labManifestUrl).href
                     : undefined,
                 href:
                   catalogKey === '3-d-lab' && labManifestUrl
