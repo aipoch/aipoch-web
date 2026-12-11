@@ -145,15 +145,18 @@ The catalog at `/open-science/usecases/manifest.json` defines each case. Replay
 loads from `<manifest directory>/<case name>/extracted/`.
 
 On the case detail page, expanding **Session package attachments** opens the
-author’s optional `introduction.md`. If the package has no introduction, the
+author’s optional introduction. Its attachment index selects `introduction.md` or
+`introduction.html` through `introductionFormat` (`md` or `html`). A missing field
+selects Markdown. If the package has no introduction, the
 panel selects the first previewable file in index order.
 
 When `extracted/manifest.json` declares the `attachment` feature, the detail
 page and replay load the file index on demand from
 `<manifest directory>/<case name>/attachment/attachment.json`. This JSON index
 lists filenames, categories, resource references, sizes, and SHA-256 digests.
-The publisher stores each file alongside the index, including `introduction.md`
-when present. Archive fallback reads the same index and files from the verified
+The publisher stores each file alongside the index, including the selected introduction
+when present. Markdown and static HTML notes can embed package images and link
+to other indexed files in independently refreshable preview tabs. Archive fallback reads the same index and files from the verified
 `.science` package. The open-science-usecases repository owns publication.
 
 - **Gallery order:** The published manifest lists the newest cases first. The gallery preserves

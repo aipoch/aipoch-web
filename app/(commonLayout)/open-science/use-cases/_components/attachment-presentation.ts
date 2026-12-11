@@ -1,7 +1,7 @@
-import { type AttachmentIndex, PACKAGE_NOTE_FILENAME } from '@/lib/science-package/attachment-index'
+import { type AttachmentIndex, introductionName } from '@/lib/science-package/attachment-index'
 
 export function attachmentNote(index: AttachmentIndex) {
-  return index.files.find((file) => file.name === PACKAGE_NOTE_FILENAME)
+  return index.files.find((file) => file.name === introductionName(index))
 }
 
 export function attachmentFolderLabel(

@@ -57,6 +57,7 @@ export interface AttachmentIdentity {
 
 export interface AttachmentIndex extends AttachmentIdentity {
   schemaVersion: 1
+  introductionFormat?: 'md' | 'html'
   revision: number
   categories: { id: string; name: string; createdAt: string; parentId?: string }[]
   files: AttachmentFile[]
@@ -156,6 +157,9 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
   if (
     !index ||
     index.schemaVersion !== 1 ||
+    (index.introductionFormat !== undefined &&
+      index.introductionFormat !== 'md' &&
+      index.introductionFormat !== 'html') ||
     !string(index.projectId) ||
     !string(index.sessionId) ||
     !Number.isSafeInteger(index.revision) ||
@@ -204,7 +208,10 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
         (file.updatedAt === undefined || timestamp(file.updatedAt)) &&
         (file.categoryId === null || categories.has(file.categoryId)) &&
         (file.resource === undefined || (resource(file.resource) && file.categoryId === null)) &&
-        (file.name !== PACKAGE_NOTE_FILENAME ||
+        (index.introductionFormat !== 'html' ||
+          file.name.toLowerCase() !== 'introduction.html' ||
+          file.name === 'introduction.html') &&
+        ((file.name !== PACKAGE_NOTE_FILENAME && file.name !== introductionName(index)) ||
           (file.categoryId === null && file.resource === undefined)) &&
         (file.wholeSpecialistPackage === undefined ||
           (file.wholeSpecialistPackage === true && file.resource?.kind === 'specialist'))
@@ -231,4 +238,19 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     throw new Error('Invalid attachment capacity declaration.')
 
   return index
+}
+
+export function introductionName(index: Pick<AttachmentIndex, 'introductionFormat'>) {
+  return index.introductionFormat === 'html' ? 'introduction.html' : PACKAGE_NOTE_FILENAME
+}
+
+/** Apply after verification so an inactive legacy member cannot bypass archive integrity checks. */
+export function visibleAttachmentIndex(index: AttachmentIndex): AttachmentIndex {
+  const selected = introductionName(index)
+  const files = index.files.filter(
+    ({ name }) =>
+      !['introduction.html', PACKAGE_NOTE_FILENAME].includes(name.toLowerCase()) ||
+      name === selected
+  )
+  return files.length === index.files.length ? index : { ...index, files }
 }

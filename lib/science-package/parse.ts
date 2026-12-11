@@ -18,7 +18,8 @@ import {
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
   isAttachmentIdentity,
-  parseAttachmentIndex
+  parseAttachmentIndex,
+  visibleAttachmentIndex
 } from './attachment-index'
 import { normalizeReviews, type ReviewRecords, reviewRecordsFrom } from './review-records'
 import { isReviewerCorrectionAttribution } from './reviewer'
@@ -240,7 +241,11 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
       inventoried.add(path)
       files[file.id] = entry.blob
     }
-    attachments = { index, files }
+    const visible = visibleAttachmentIndex(index)
+    attachments = {
+      index: visible,
+      files: Object.fromEntries(visible.files.map(({ id }) => [id, files[id]]))
+    }
   } else if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature))) {
     throw new Error('Invalid package attachment feature declaration.')
   }

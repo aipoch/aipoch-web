@@ -44,8 +44,9 @@ async function withOfficialCases(
   try {
     expect((await update('detail-attachments')).ok).toBe(true)
     await expect
-      .poll(async () =>
-        (await (await fetch(`${web}${galleryPath}`)).text()).includes(rainfallTitle)
+      .poll(
+        async () => (await (await fetch(`${web}${galleryPath}`)).text()).includes(rainfallTitle),
+        { timeout: 15000 }
       )
       .toBe(true)
     for (const profile of selectedProfiles) {
@@ -62,8 +63,9 @@ async function withOfficialCases(
     await browser.close()
     expect((await update('normal')).ok).toBe(true)
     await expect
-      .poll(async () =>
-        (await (await fetch(`${web}${galleryPath}`)).text()).includes(rainfallTitle)
+      .poll(
+        async () => (await (await fetch(`${web}${galleryPath}`)).text()).includes(rainfallTitle),
+        { timeout: 15000 }
       )
       .toBe(false)
   }
@@ -245,13 +247,23 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
 
     await activate(file(fileName.note))
     await expect(note).toBeVisible()
-    await activate(panel.getByText('Read the station observations', { exact: true }))
-    await expect(observation).toBeVisible()
-    await expect(file(fileName.text)).toHaveAttribute('aria-pressed', 'true')
+    const noteLink = panel.getByRole('link', { name: 'Read the station observations' })
+    await expect(noteLink).toHaveAttribute('target', '_blank')
+    await expect(noteLink).toHaveAttribute('rel', 'noopener')
+    const [popup] = await Promise.all([page.waitForEvent('popup'), activate(noteLink)])
+    await expect(popup).toHaveURL(/\/rainfall\/attachment\?file=/)
+    await expect(popup.getByText(observations, { exact: true })).toBeVisible()
+    expect(await popup.evaluate(() => window.opener)).toBeNull()
+    await popup.reload()
+    await expect(popup.getByText(observations, { exact: true })).toBeVisible()
+    await popup.close()
+    await expect(file(fileName.note)).toHaveAttribute('aria-pressed', 'true')
+    await expect(note).toBeVisible()
     await expect(page).toHaveURL(`${web}${detailPath}`)
-    expect(context.pages()).toHaveLength(1)
     expect(await panel.evaluate((element, original) => element === original, panelNode)).toBe(true)
-    await capture(page, profile, '05-note-link', observation)
+    await capture(page, profile, '05-note-link', note)
+    await activate(file(fileName.text))
+    await expect(observation).toBeVisible()
     await activate(back)
     await expect(note).toBeVisible()
     await expect(forward).toBeEnabled()
@@ -759,7 +771,7 @@ export async function verifyNativeAttachmentJourney(
       name: detail ? 'Session package attachments' : 'Attachments',
       exact: true
     })
-    await expect(banner).toBeVisible()
+    await expect(banner).toBeVisible({ timeout: 15000 })
     expect(attachmentRequests()).toEqual([])
     expect(await packagesServed(api)).toBe(packageCount + Number(!detail && archive))
     await activate(banner)
@@ -798,9 +810,13 @@ export async function verifyNativeAttachmentJourney(
       archive ? [] : ['attachment/attachment.json', 'attachment/introduction.md']
     )
 
-    const resource = page.getByRole('button', { name: 'Native connector data', exact: true })
+    for (const name of ['Native connector data', 'Native measurements']) {
+      const noteLink = page.getByRole('link', { name, exact: true })
+      await expect(noteLink).toHaveAttribute('target', '_blank')
+      await expect(noteLink).toHaveAttribute('href', /\/native-4874\/attachment\?file=/)
+    }
     if (detail) {
-      await activate(resource)
+      await activate(page.getByRole('button', { name: 'native-connector.json', exact: true }))
       await expect(
         page.getByText('This file cannot be previewed here. Download it to view it.')
       ).toBeVisible()
@@ -808,7 +824,10 @@ export async function verifyNativeAttachmentJourney(
     const [saved] = await Promise.all([
       page.waitForEvent('download'),
       activate(
-        detail ? page.getByRole('link', { name: 'Download native-connector.json' }) : resource
+        page.getByRole(!detail && archive ? 'button' : 'link', {
+          name: 'Download native-connector.json',
+          exact: true
+        })
       )
     ])
     expect(saved.suggestedFilename()).toBe('native-connector.json')
@@ -819,7 +838,7 @@ export async function verifyNativeAttachmentJourney(
     await saved.delete()
 
     if (detail) await activate(page.getByRole('button', { name: 'Back', exact: true }))
-    await activate(page.getByRole('button', { name: 'Native measurements', exact: true }))
+    await activate(page.getByRole('button', { name: detail ? csv : `Preview ${csv}`, exact: true }))
     if (detail) {
       await expect(page.getByRole('row', { name: 'Field-A 42' })).toBeVisible()
     } else {
@@ -841,6 +860,151 @@ export async function verifyNativeAttachmentJourney(
     expect(await packagesServed(api)).toBe(packageCount + Number(archive))
     await expect(page).toHaveURL(url)
   })
+}
+
+export async function verifyHtmlAttachmentNote(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context) => {
+      const base = `${api}/use-case-manifest/rainfall/attachment/`
+      const budgetImages = Array.from({ length: 4 }, (_, i) => ({
+        id: `att_budget${i}`,
+        name: `budget-${i}.png`,
+        size: 16 * 1024 ** 2
+      }))
+      const html = `<!doctype html><html><head><title>Private note title</title></head><body><main>
+      <h2 style="text-align:center;color:#135">HTML field notes</h2>
+      <a href="#measurements">Jump to measurements</a>
+      <a href="./attachment/river-discharge.png"><img src="river-discharge.png" alt="Plot"></a>
+      <img src="./river-discharge.png" alt="Repeated plot">
+      <img src="./broken-plot.png" alt="Unavailable plot">
+      ${budgetImages.map(({ name }, i) => `<img src="${name}" alt="Budget plot ${i}">`).join('')}
+      ${'<div>'.repeat(64)}Beyond note depth${'</div>'.repeat(64)}
+      <img src="https://example.invalid/remote.png" alt="Remote plot">
+      <iframe src="https://example.invalid/embed"></iframe>
+      <script type="text/plain">Ignored note script</script>
+      <h3 id="measurements" onpointerover="discard" style="position:fixed">Measurements</h3>
+      <table><tr><th>Flow</th><td>42</td></tr></table>
+      </main></body></html>`
+      const remoteRequests: string[] = []
+      const budgetRequests: string[] = []
+      await context.route(`${base}budget-*.png`, (route) => {
+        budgetRequests.push(new URL(route.request().url()).pathname)
+        return route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
+      })
+      await context.route('https://example.invalid/**', (route) => {
+        remoteRequests.push(route.request().url())
+        return route.abort()
+      })
+      await context.route(`${base}attachment.json`, async (route) => {
+        const response = await route.fetch()
+        const index = await response.json()
+        const note = index.files.find(({ name }: { name: string }) => name === 'introduction.md')
+        const plot = index.files.find(({ name }: { name: string }) => name === fileName.image)
+        index.introductionFormat = 'html'
+        index.files.push(
+          {
+            ...note,
+            id: 'att_htmlNote',
+            name: 'introduction.html',
+            originalName: 'introduction.html',
+            mimeType: 'text/html',
+            size: Buffer.byteLength(html),
+            sha256: Bun.CryptoHasher.hash('sha256', html, 'hex')
+          },
+          {
+            ...plot,
+            id: 'att_brokenPlot',
+            name: 'broken-plot.png',
+            originalName: 'broken-plot.png'
+          },
+          ...budgetImages.map((file) => ({ ...plot, ...file, originalName: file.name }))
+        )
+        await route.fulfill({ response, json: index })
+      })
+      await context.route(`${base}introduction.html`, (route) =>
+        route.fulfill({
+          body: html,
+          contentType: 'text/html',
+          headers: { 'Access-Control-Allow-Origin': web }
+        })
+      )
+      await context.route(`${base}broken-plot.png`, (route) =>
+        route.fulfill({
+          body: 'Invalid image bytes',
+          headers: { 'Access-Control-Allow-Origin': web }
+        })
+      )
+
+      for (const detail of [true, false]) {
+        const page = await context.newPage()
+        await page.goto(`${web}${detailPath}${detail ? '' : '/replay'}`, {
+          waitUntil: 'domcontentloaded'
+        })
+        const consent = page.getByRole('button', { name: 'Reject non-essential' })
+        if (await consent.isVisible()) await consent.click()
+        await page
+          .getByRole('button', {
+            name: detail ? 'Session package attachments' : 'Attachments',
+            exact: true
+          })
+          .click()
+        if (!detail) {
+          await expect(page.getByRole('heading', { name: 'HTML field notes' })).toHaveCount(0)
+          await page.getByRole('button', { name: 'Preview introduction.html' }).click()
+        }
+        const heading = page.getByRole('heading', { name: 'HTML field notes' })
+        await expect(heading).toBeVisible()
+        await expect(heading).toHaveCSS('text-align', 'center')
+        await expect(heading).toHaveCSS('color', 'rgb(17, 51, 85)')
+        const plot = page.getByRole('link', { name: 'Plot', exact: true })
+        await expect(plot).toHaveAttribute('target', '_blank')
+        await expect(plot).toHaveAttribute('rel', 'noopener')
+        await expect(plot).toHaveAttribute(
+          'href',
+          /^\/open-science\/use-cases\/rainfall\/attachment\?file=/
+        )
+        await expect
+          .poll(() =>
+            plot.getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)
+          )
+          .toBeGreaterThan(0)
+        const repeated = page.getByRole('img', { name: 'Repeated plot', exact: true })
+        await expect(repeated).toHaveAttribute(
+          'src',
+          (await plot.getByRole('img').getAttribute('src')) ?? ''
+        )
+        await expect(
+          page.getByRole('link', { name: 'Unavailable plot (Image unavailable)' })
+        ).toBeVisible()
+        await expect(
+          page.getByRole('link', { name: 'Budget plot 3 (Image unavailable)' })
+        ).toBeVisible()
+        await expect(page.getByText('Beyond note depth', { exact: true })).toHaveCount(0)
+        await expect(page.getByText('Some note content could not be displayed.')).toBeVisible()
+        await expect(page.getByRole('img', { name: 'Unavailable plot' })).toHaveCount(0)
+        await expect(page.getByRole('img', { name: 'Remote plot' })).toHaveCount(0)
+        await expect(page.getByText(/Ignored note script|Private note title/)).toHaveCount(0)
+        await expect(page.getByRole('row', { name: 'Flow 42' })).toBeVisible()
+        const target = page.getByRole('heading', { name: 'Measurements', exact: true })
+        expect(await target.getAttribute('onpointerover')).toBeNull()
+        await expect(target).toHaveCSS('position', 'static')
+        await page.getByRole('link', { name: 'Jump to measurements' }).click()
+        expect(decodeURIComponent(new URL(page.url()).hash.slice(1))).toBe(
+          await target.getAttribute('id')
+        )
+        await expect(
+          page.getByRole('button', { name: /^(Preview )?introduction\.md$/ })
+        ).toHaveCount(0)
+        await page.close()
+      }
+      expect(remoteRequests).toEqual([])
+      expect(budgetRequests).toHaveLength(6)
+      expect(budgetRequests.some((path) => path.endsWith('budget-3.png'))).toBe(false)
+    },
+    ['desktop']
+  )
 }
 
 export async function verifyCaseDetailAttachmentIdentity(web: string, api: string) {

@@ -494,3 +494,26 @@ test('replays attachments alongside inventory-backed film and log evidence', asy
     manifest.requiredFeatures.pop()
   }
 })
+
+test('selects a single introduction from the verified archive index', async () => {
+  const sample = await scienceAttachmentSample(1)
+  const source = Object.fromEntries(sample.files)
+  const index = JSON.parse(source['attachment/attachment.json'].toString())
+  const note = index.files.find((file: { name: string }) => file.name === 'introduction.md')
+  index.files.push({ ...note, id: 'att_html', name: 'introduction.html', mimeType: 'text/html' })
+  source['attachment/introduction.html'] = source['attachment/introduction.md']
+  for (const format of [undefined, 'md', 'html']) {
+    index.introductionFormat = format
+    source['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+    const { attachments } = await readVerifiedPackage(new Blob([packScience(source) as BlobPart]))
+    expect(
+      attachments?.index.files.filter((f) => f.name.startsWith('introduction.')).map((f) => f.name)
+    ).toEqual([`introduction.${format ?? 'md'}`])
+    expect(Boolean(attachments?.files.att_html)).toBe(format === 'html')
+  }
+  for (const format of ['mixed', null]) {
+    expect(() =>
+      parseAttachmentIndex({ ...index, introductionFormat: format }, attachmentFeatures)
+    ).toThrow()
+  }
+})

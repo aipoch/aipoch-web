@@ -8,7 +8,8 @@ import {
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
   isAttachmentIdentity,
-  parseAttachmentIndex
+  parseAttachmentIndex,
+  visibleAttachmentIndex
 } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
 import { readJsonStream } from './json-stream'
@@ -106,7 +107,7 @@ export async function loadAttachmentIndex(
   )
   const index = parseAttachmentIndex(await readJson(response, 128 * 1024 ** 2), source.features)
   assertSameAttachmentSession(index, source.identity)
-  return index
+  return visibleAttachmentIndex(index)
 }
 
 export class AttachmentMismatch extends Error {
@@ -151,6 +152,15 @@ export async function previewAttachmentBlob(
 ) {
   if (file.size > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
     throw new Error('Attachment is too large to preview.')
+  return downloadVerifiedAttachmentBlob(base, file, signal, refresh)
+}
+
+export async function downloadVerifiedAttachmentBlob(
+  base: string,
+  file: AttachmentFile,
+  signal: AbortSignal,
+  refresh = false
+) {
   await waitForBrowserMock()
   const response = await fetchReplayResponse(
     attachmentUrl(base, file.name),
