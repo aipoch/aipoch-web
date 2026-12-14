@@ -240,6 +240,10 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
   return index
 }
 
+export function isHtmlIntroduction(file: AttachmentFile, index?: AttachmentIndex) {
+  return index?.introductionFormat === 'html' && file.name === introductionName(index)
+}
+
 export function introductionName(index: Pick<AttachmentIndex, 'introductionFormat'>) {
   return index.introductionFormat === 'html' ? 'introduction.html' : PACKAGE_NOTE_FILENAME
 }

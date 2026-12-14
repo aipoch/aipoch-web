@@ -10,6 +10,8 @@ import {
   verifyCaseDetailAttachmentRecovery,
   verifyEmptyLegacyHtmlAttachments,
   verifyHtmlAttachmentNote,
+  verifyHtmlIntroductionArchive,
+  verifyHtmlIntroductionLimits,
   verifyNativeAttachmentJourney,
   verifyResizableCasePreview
 } from './use-case-detail-attachments-browser'
@@ -1046,9 +1048,21 @@ describe('mock development end to end', () => {
     await verifyEmptyLegacyHtmlAttachments(web, api)
   }, 120000)
 
-  test('HTML attachment notes render verified local images and static markup on detail and replay', async () => {
+  test('HTML introductions execute in an isolated frame with verified attachment links on detail and replay', async () => {
     await verifyHtmlAttachmentNote(web, api)
-  }, 120000)
+  }, 180000)
+
+  test('HTML introductions remain interactive in a verified archive on detail and Replay', async () => {
+    await verifyHtmlIntroductionArchive(web, api)
+  }, 180000)
+
+  test(
+    'HTML introduction previews enforce the UTF-8 byte limit and verify oversize downloads',
+    async () => {
+      await verifyHtmlIntroductionLimits(web, api)
+    },
+    process.env.CASE_ATTACHMENT_HTML_BENCHMARK ? 300000 : 120000
+  )
 
   test('case detail selects the first previewable file without a note and leaves references inert', async () => {
     const setMode = (mode: string) =>

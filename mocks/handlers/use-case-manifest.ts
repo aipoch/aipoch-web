@@ -9,7 +9,11 @@ import {
 } from '../fixtures/guided-labs'
 import { referenceOnlySample, scienceAttachmentSample } from '../fixtures/science-attachments'
 import { buildCoveragePackage } from '../fixtures/science-coverage-package'
-import { detailAttachmentCases, mockUseCaseCover } from '../fixtures/science-detail-attachments'
+import {
+  detailAttachmentCases,
+  mockUseCaseCover,
+  sizedHtmlIntroduction
+} from '../fixtures/science-detail-attachments'
 import { standaloneLabAsset } from '../fixtures/standalone-lab-assets'
 
 const packages = new Map(
@@ -59,6 +63,8 @@ export const useCaseManifestHandlers = (origin: string) => {
   let labHeadDelayMs = 0
   let labHeadMode = 'normal'
   let labHeadRequests = 0
+  let htmlIntroductionBytes: number | undefined
+  let corruptHtmlIntroduction = false
   const labEntryHeaders = (): HeadersInit =>
     mode === 'standalone-labs' ? { 'X-Frame-Options': 'SAMEORIGIN' } : {}
   return [
@@ -121,6 +127,8 @@ export const useCaseManifestHandlers = (origin: string) => {
     ),
     http.put(`${origin}/__mock/use-case-manifest`, async ({ request }) => {
       const update = (await request.json()) as {
+        htmlIntroductionBytes?: number
+        corruptHtmlIntroduction?: boolean
         discoveryMode?: string
         mode?: string
         titleSuffix?: string
@@ -138,6 +146,12 @@ export const useCaseManifestHandlers = (origin: string) => {
         labHeadMode?: string
       }
       if (
+        (update.htmlIntroductionBytes !== undefined &&
+          (!Number.isSafeInteger(update.htmlIntroductionBytes) ||
+            update.htmlIntroductionBytes < 4096 ||
+            update.htmlIntroductionBytes > 8 * 1024 ** 2 + 1)) ||
+        (update.corruptHtmlIntroduction !== undefined &&
+          typeof update.corruptHtmlIntroduction !== 'boolean') ||
         (update.discoveryMode !== undefined &&
           !['available', 'unavailable', 'incompatible', 'timeout'].includes(
             update.discoveryMode
@@ -186,6 +200,8 @@ export const useCaseManifestHandlers = (origin: string) => {
           (!Number.isInteger(update.delayMs) || update.delayMs < 0 || update.delayMs > 5000))
       )
         return new HttpResponse(null, { status: 400 })
+      htmlIntroductionBytes = update.htmlIntroductionBytes
+      corruptHtmlIntroduction = update.corruptHtmlIntroduction ?? false
       discoveryMode = update.discoveryMode ?? 'available'
       mode = update.mode ?? 'normal'
       changedAttachment = false
@@ -234,6 +250,21 @@ export const useCaseManifestHandlers = (origin: string) => {
         const key = path.slice(separator + 1)
         const asset = separator > 0 ? detail?.assets.get(key) : undefined
         if (!detail || !asset) return new HttpResponse(null, { status: 404 })
+        if (
+          htmlIntroductionBytes &&
+          detail.item.name === 'interactive-introduction' &&
+          (key === 'attachment/attachment.json' || key === 'attachment/introduction.html')
+        ) {
+          return new HttpResponse(
+            sizedHtmlIntroduction(
+              detail.assets,
+              htmlIntroductionBytes,
+              key,
+              corruptHtmlIntroduction
+            ) as BodyInit,
+            { headers: { 'Content-Type': asset.type, 'Cache-Control': 'no-store' } }
+          )
+        }
         if (key === detail.item.case.file_name) packageRequests += 1
         return new HttpResponse(asset.bytes as BodyInit, {
           headers: {

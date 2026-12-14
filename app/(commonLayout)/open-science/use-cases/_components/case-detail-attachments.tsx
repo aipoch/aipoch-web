@@ -22,16 +22,20 @@ import {
   attachmentUrl,
   checkAttachmentDiscovery,
   downloadAttachmentArchive,
+  downloadVerifiedAttachmentBlob,
+  HTML_INTRODUCTION_DOWNLOAD_NOTICE,
   loadAttachmentIndex,
   MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES,
   MAX_ATTACHMENT_PREVIEW_BYTES,
+  MAX_HTML_INTRODUCTION_BYTES,
   previewAttachmentBlob,
+  readHtmlIntroduction,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
 import {
   type AttachmentFile,
   type AttachmentIndex,
-  introductionName,
+  isHtmlIntroduction,
   type ReplayAttachments
 } from '@/lib/science-package/attachment-index'
 import type { UseCasePackage } from '@/lib/use-case-types'
@@ -41,11 +45,16 @@ import { attachmentRasterMimeType } from './attachment-raster'
 import styles from './case-detail-attachments.module.css'
 import { extensionOf, type PreviewKind, previewKindFor } from './preview-kind'
 import { ResizableAttachmentList } from './resizable-attachment-list'
+import { VerifiedAttachmentDownload } from './verified-attachment-download'
 
 const PreviewLoading = () => <p role="status">Loading preview…</p>
 
 const AttachmentNote = dynamic(
   () => import('./attachment-note').then((module) => module.AttachmentNote),
+  { ssr: false, loading: PreviewLoading }
+)
+const AttachmentHtmlPreview = dynamic(
+  () => import('./attachment-html-preview').then((module) => module.AttachmentHtmlPreview),
   { ssr: false, loading: PreviewLoading }
 )
 const FileTextContent = dynamic(
@@ -87,9 +96,9 @@ function previewFor(file: AttachmentFile, index?: AttachmentIndex): AttachmentPr
   if (typeof mimeType === 'string')
     return file.size <= MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES ? { kind: 'image', mimeType } : undefined
 
+  if (isHtmlIntroduction(file, index))
+    return file.size <= MAX_HTML_INTRODUCTION_BYTES ? { kind: 'html' } : undefined
   if (file.size > MAX_ATTACHMENT_PREVIEW_BYTES) return
-  if (index?.introductionFormat === 'html' && file.name === introductionName(index))
-    return { kind: 'html' }
   const kind =
     extension === 'tsv' ? 'text' : (previewKindFor(name) ?? previewKindFor(name, file.mimeType))
   if (kind && kind !== 'image' && kind !== 'pdf') return { kind }
@@ -269,7 +278,8 @@ function DetailAttachmentPanel({
       if (preview.kind === 'image') {
         setPanel({ status: 'image', file: currentFile, blob, mimeType: preview.mimeType })
       } else {
-        const text = await blob.text()
+        const text =
+          preview.kind === 'html' ? await readHtmlIntroduction(blob, signal) : await blob.text()
         signal.throwIfAborted()
         setPanel({ status: 'text', file: currentFile, blob, kind: preview.kind, text })
       }
@@ -499,7 +509,7 @@ function DetailAttachmentPanel({
   let downloadSource: Blob | string | undefined
   if (currentFile && listing && panel) {
     if ('blob' in panel) downloadSource = panel.blob
-    else if (panel.status === 'download-only')
+    else if (panel.status === 'download-only' && !isHtmlIntroduction(currentFile, listing.index))
       downloadSource =
         'source' in listing
           ? attachmentUrl(listing.source.base, currentFile.name)
@@ -588,6 +598,25 @@ function DetailAttachmentPanel({
           </>
         )
       case 'download-only':
+        if (listing && isHtmlIntroduction(panel.file, listing.index))
+          return (
+            <>
+              <p>{HTML_INTRODUCTION_DOWNLOAD_NOTICE}</p>
+              <VerifiedAttachmentDownload
+                key={panel.file.sha256}
+                name={panel.file.name}
+                className={styles.control}
+                label={`Download ${panel.file.name}`}
+                read={async (signal) =>
+                  'source' in listing
+                    ? downloadVerifiedAttachmentBlob(listing.source.base, panel.file, signal)
+                    : listing.files[panel.file.id]
+                }
+              >
+                Download
+              </VerifiedAttachmentDownload>
+            </>
+          )
         return <p>This file cannot be previewed here. Download it to view it.</p>
       case 'image-error':
         return <p role="alert">This image could not be displayed. Download it to view it.</p>
@@ -606,11 +635,21 @@ function DetailAttachmentPanel({
           />
         )
       case 'text':
-        return panel.kind === 'markdown' || panel.kind === 'html' ? (
+        if (panel.kind === 'html')
+          return listing ? (
+            <AttachmentHtmlPreview
+              key={`${panel.file.id}:${panel.file.sha256}`}
+              file={panel.file}
+              index={listing.index}
+              slug={slug}
+              text={panel.text}
+              readImage={readNoteImage}
+            />
+          ) : null
+        return panel.kind === 'markdown' ? (
           listing ? (
             <div className={styles.markdown}>
               <AttachmentNote
-                format={panel.kind === 'html' ? 'html' : 'md'}
                 index={listing.index}
                 slug={slug}
                 text={panel.text}

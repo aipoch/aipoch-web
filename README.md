@@ -156,10 +156,15 @@ index at `<manifest directory>/<case name>/attachment/attachment.json` lists
 filenames, categories, resource references, sizes, and SHA-256 digests. The
 entry is hidden if there are no files or resource references after selecting
 the introduction format. The publisher stores each file alongside the index,
-and Web fetches files as users open or download them. Markdown and static HTML
-notes can embed package images and link to other indexed files in independently
-refreshable preview tabs. Archive fallback reads the same index and files from
-the verified `.science` package. The open-science-usecases repository owns publication.
+and Web fetches files as users open or download them. HTML introductions support
+inline CSS, JavaScript, SVG, and Canvas in a sandbox on case detail and Replay.
+Keep the UTF-8 document within 8 MiB. Larger introductions remain available as
+verified downloads. Use package attachments for large assets. Verified package
+images can appear inline, and users can open indexed attachment links in
+independently refreshable browser tabs. The sandbox blocks external subresource
+loads and gives the document no access to the host or CDN credentials. Archive
+fallback reads the same index and files from the verified `.science` package.
+The open-science-usecases repository owns publication.
 
 - **Gallery order:** The published manifest lists the newest cases first. The gallery preserves
   that order when filtering by category and revealing batches of six.

@@ -34,7 +34,7 @@ const reader = {
 }
 
 const markdown = (text: string) =>
-  renderToStaticMarkup(<AttachmentNote format="md" {...reader} index={index} text={text} />)
+  renderToStaticMarkup(<AttachmentNote {...reader} index={index} text={text} />)
 
 test('a linked image provides a label for the outer link instead of nesting interactive elements', () => {
   const html = markdown(
@@ -74,7 +74,6 @@ test('a note can link to an ordinary attachment.md but cannot link to itself', (
   const files = [file('attachment.md'), file('introduction.md')]
   const html = renderToStaticMarkup(
     <AttachmentNote
-      format="md"
       index={{ ...index, files }}
       text={'[Notes](./attachment.md) and [Introduction](./%69ntroduction.md)'}
       {...reader}
@@ -117,9 +116,7 @@ test('resolves native note destinations by filename or exact resource identity',
     `[![Connector](icon.png)](./.resources/connector/${id})`,
     `[Unknown](./.resources/specialist/${id})`
   ].join('\n\n')
-  const html = renderToStaticMarkup(
-    <AttachmentNote format="md" {...reader} index={fixture} text={text} />
-  )
+  const html = renderToStaticMarkup(<AttachmentNote {...reader} index={fixture} text={text} />)
   expect(html.match(/<a\b/g)).toHaveLength(5)
   for (const label of ['Data', 'Bare', 'Attachment', 'Relative attachment', 'Skill'])
     expect(html).toContain(`>${label}</a>`)
@@ -134,9 +131,7 @@ test('Markdown resolves all native path variants to the same indexed file IDs', 
   const text = prefixes
     .map((prefix) => `![Figure](${prefix}figure.png) [Skill](${prefix}.resources/skill/test)`)
     .join('\n\n')
-  const html = renderToStaticMarkup(
-    <AttachmentNote format="md" {...reader} index={fixture} text={text} />
-  )
+  const html = renderToStaticMarkup(<AttachmentNote {...reader} index={fixture} text={text} />)
   expect(html.match(/\?file=figure\.png&amp;/g)).toHaveLength(4)
   expect(html.match(/\?file=test\.zip&amp;/g)).toHaveLength(4)
 })

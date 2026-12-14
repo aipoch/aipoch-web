@@ -18,6 +18,9 @@ import { Sha256 } from './sha256'
 export { assertSameAttachmentSession } from './attachment-index'
 
 export const MAX_ATTACHMENT_PREVIEW_BYTES = 2 * 1024 ** 2
+export const MAX_HTML_INTRODUCTION_BYTES = 8 * 1024 ** 2
+export const HTML_INTRODUCTION_DOWNLOAD_NOTICE =
+  'This HTML introduction exceeds the 8 MiB preview limit. Download it to view it.'
 export const MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES = 16 * 1024 ** 2
 
 const readJson = async (response: Response, limit: number) => {
@@ -197,6 +200,13 @@ export async function downloadVerifiedAttachmentBlob(
   signal.throwIfAborted()
   if (size !== file.size || hash.hex() !== file.sha256) throw new AttachmentMismatch()
   return blob
+}
+
+export async function readHtmlIntroduction(blob: Blob, signal: AbortSignal) {
+  if (blob.size > MAX_HTML_INTRODUCTION_BYTES) throw new Error(HTML_INTRODUCTION_DOWNLOAD_NOTICE)
+  const bytes = await blob.arrayBuffer()
+  signal.throwIfAborted()
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 }
 
 export async function previewAttachmentText(

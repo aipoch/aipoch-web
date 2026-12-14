@@ -9,62 +9,13 @@ import {
   useMemo,
   useState
 } from 'react'
-import { MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES } from '@/lib/science-package/attachment-download'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
 import { type AnchorAppearance, AttachmentMarkdown } from './attachment-markdown'
-import { renderAttachmentHtml } from './attachment-note-html'
-import { MAX_NOTE_IMAGE_BYTES, MAX_NOTE_IMAGES } from './attachment-note-limits'
+import { createNoteImages, noteImageMimeType, type ReadNoteImage } from './attachment-note-images'
+import { attachmentTabHref, resolveNoteTarget } from './attachment-note-target'
 import { attachmentNote } from './attachment-presentation'
-import { attachmentRasterMimeType } from './attachment-raster'
 
-type ReadImage = (file: AttachmentFile, signal: AbortSignal) => Promise<Blob>
-type Target =
-  | { type: 'anchor' | 'external'; url: string }
-  | { type: 'file'; file: AttachmentFile }
-  | { type: 'reference' }
-type ImageRequest = { promise: Promise<string>; controller: AbortController; url?: string }
 const InsideLink = createContext(false)
-
-function resolveTarget(
-  raw: string | undefined,
-  index: AttachmentIndex,
-  noteId?: string
-): Target | undefined {
-  const href = raw?.trim()
-  if (!href) return
-  try {
-    if (href.startsWith('#')) {
-      const anchor = decodeURIComponent(href.slice(1)).normalize('NFC')
-      if (anchor) return { type: 'anchor', url: encodeURIComponent(anchor) }
-      return
-    }
-    if (/^https:\/\//i.test(href)) {
-      const url = new URL(href)
-      if (!url.username && !url.password) return { type: 'external', url: url.href }
-      return
-    }
-    if (/[?#\\]/u.test(href)) return
-    const segments = href
-      .replace(/^\.\//, '')
-      .replace(/^attachment\//, '')
-      .split('/')
-    if (segments.length === 1) {
-      const name = decodeURIComponent(segments[0]).normalize('NFC')
-      const file = index.files.find((entry) => entry.id !== noteId && entry.name === name)
-      if (file) return { type: 'file', file }
-    }
-    if (segments.length === 3 && segments[0] === '.resources') {
-      const [, kind, encodedId] = segments
-      const id = decodeURIComponent(encodedId)
-      const file = index.files.find(({ resource }) => resource?.kind === kind && resource.id === id)
-      if (file) return { type: 'file', file }
-      if (index.resourceReferences?.some((ref) => ref.kind === kind && ref.id === id))
-        return { type: 'reference' }
-    }
-  } catch {
-    // Invalid or ambiguous URLs stay as text.
-  }
-}
 
 function NoteLink({
   target,
@@ -73,7 +24,7 @@ function NoteLink({
   appearance,
   children
 }: {
-  target?: Target
+  target?: ReturnType<typeof resolveNoteTarget>
   fileHref: (file: AttachmentFile) => string
   anchorPrefix: string
   appearance?: AnchorAppearance
@@ -120,20 +71,18 @@ function UnavailableImage({ label }: { label: string }) {
 
 function VerifiedImage({
   file,
-  mimeType,
   label,
   requestImage
 }: {
   file: AttachmentFile
-  mimeType: string
   label: string
-  requestImage: (file: AttachmentFile, mimeType: string) => Promise<string>
+  requestImage: (file: AttachmentFile) => Promise<string>
 }) {
   const [url, setUrl] = useState<string | null>()
   useEffect(() => {
     let active = true
     setUrl(undefined)
-    requestImage(file, mimeType).then(
+    requestImage(file).then(
       (url) => {
         if (active) setUrl(url)
       },
@@ -144,7 +93,7 @@ function VerifiedImage({
     return () => {
       active = false
     }
-  }, [file, mimeType, requestImage])
+  }, [file, requestImage])
 
   if (!url) return url === null ? <UnavailableImage label={label} /> : label
   // biome-ignore lint/performance/noImgElement: Only verified raster Blob URLs reach the browser.
@@ -153,65 +102,21 @@ function VerifiedImage({
 
 export function AttachmentNote({
   text,
-  format,
   slug,
   index,
   readImage
 }: {
   text: string
-  format: 'md' | 'html'
   slug: string
   index: AttachmentIndex
-  readImage: ReadImage
+  readImage: ReadNoteImage
 }) {
   const anchorPrefix = `attachment-note-${useId()}-`
   const noteId = attachmentNote(index)?.id
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Changing the note or index resets its image budget and URLs.
-  const images = useMemo(() => {
-    const requests = new Map<string, ImageRequest>()
-    let bytes = 0
-    const get = (file: AttachmentFile, mimeType: string) => {
-      const existing = requests.get(file.id)
-      if (existing) return existing.promise
-      if (requests.size >= MAX_NOTE_IMAGES || bytes + file.size > MAX_NOTE_IMAGE_BYTES)
-        return Promise.reject(new Error('Note image limit exceeded.'))
-
-      const controller = new AbortController()
-      const request: ImageRequest = {
-        controller,
-        promise: Promise.resolve().then(async () => {
-          controller.signal.throwIfAborted()
-          const blob = await readImage(file, controller.signal)
-          controller.signal.throwIfAborted()
-          request.url = URL.createObjectURL(blob.slice(0, blob.size, mimeType))
-          return request.url
-        })
-      }
-      bytes += file.size
-      requests.set(file.id, request)
-      return request.promise
-    }
-    const clear = () => {
-      for (const { controller, url } of requests.values()) {
-        controller.abort()
-        if (url) URL.revokeObjectURL(url)
-      }
-      requests.clear()
-      bytes = 0
-    }
-    return { get, clear }
-  }, [index, text, readImage])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: New note text or index resets its image budget.
+  const images = useMemo(() => createNoteImages(readImage), [index, text, readImage])
   useEffect(() => images.clear, [images])
 
-  const fileHref = (file: AttachmentFile) => {
-    const params = new URLSearchParams({
-      file: file.id,
-      sha256: file.sha256,
-      project: index.projectId,
-      session: index.sessionId
-    })
-    return `/open-science/use-cases/${encodeURIComponent(slug)}/attachment?${params}`
-  }
   const link = (
     href: string | undefined,
     children: ReactNode,
@@ -221,8 +126,8 @@ export function AttachmentNote({
     return (
       <NoteLink
         key={key}
-        target={resolveTarget(href, index, noteId)}
-        fileHref={fileHref}
+        target={resolveNoteTarget(href, index, noteId)}
+        fileHref={(file) => attachmentTabHref(slug, index, file)}
         anchorPrefix={anchorPrefix}
         appearance={Object.values(appearance).some(Boolean) ? appearance : undefined}
       >
@@ -235,35 +140,28 @@ export function AttachmentNote({
     alt?: string,
     appearance?: AnchorAppearance & { key: number }
   ) => {
-    const target = resolveTarget(src, index, noteId)
+    const target = resolveNoteTarget(src, index, noteId)
     const label = alt || 'Image'
     if (target?.type === 'reference') return link(src, label, appearance)
     if (target?.type !== 'file')
       return link(undefined, <UnavailableImage label={label} />, appearance)
     const { file } = target
-    const mimeType = attachmentRasterMimeType(file.name)
-    const content =
-      mimeType && file.size <= MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES ? (
-        <VerifiedImage
-          key={`${file.id}:${file.sha256}`}
-          file={file}
-          mimeType={mimeType}
-          label={label}
-          requestImage={images.get}
-        />
-      ) : (
-        <UnavailableImage label={label} />
-      )
+    const content = noteImageMimeType(file) ? (
+      <VerifiedImage
+        key={`${file.id}:${file.sha256}`}
+        file={file}
+        label={label}
+        requestImage={images.url}
+      />
+    ) : (
+      <UnavailableImage label={label} />
+    )
     return link(src, content, appearance)
   }
 
   return (
     <div className="prose prose-sm max-w-none break-words overflow-x-auto">
-      {format === 'html' ? (
-        renderAttachmentHtml(text, anchorPrefix, link, image)
-      ) : (
-        <AttachmentMarkdown text={text} anchorPrefix={anchorPrefix} link={link} image={image} />
-      )}
+      <AttachmentMarkdown text={text} anchorPrefix={anchorPrefix} link={link} image={image} />
     </div>
   )
 }

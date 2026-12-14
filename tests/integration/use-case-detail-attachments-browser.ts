@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   type BrowserContext,
+  type BrowserContextOptions,
   chromium,
   devices,
   expect,
@@ -36,7 +37,8 @@ async function withOfficialCases(
   web: string,
   api: string,
   run: RunJourney,
-  selectedProfiles: Profile[] = ['desktop', 'mobile']
+  selectedProfiles: Profile[] = ['desktop', 'mobile'],
+  contextOptions?: BrowserContextOptions
 ) {
   const update = (mode: string) =>
     fetch(`${api}/__mock/use-case-manifest`, { method: 'PUT', body: JSON.stringify({ mode }) })
@@ -50,7 +52,7 @@ async function withOfficialCases(
       )
       .toBe(true)
     for (const profile of selectedProfiles) {
-      const context = await browser.newContext(profiles[profile])
+      const context = await browser.newContext({ ...profiles[profile], ...contextOptions })
       context.setDefaultTimeout(15000)
       context.setDefaultNavigationTimeout(30000)
       try {
@@ -947,29 +949,50 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         name: `budget-${i}.png`,
         size: 16 * 1024 ** 2
       }))
-      const html = `<!doctype html><html><head><title>Private note title</title></head><body><main>
-      <h2 style="text-align:center;color:#135">HTML field notes</h2>
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>HTML field notes</title>
+      <style>
+        body { font: 16px system-ui; margin: 24px; background: #f5fafb; color: #16343b }
+        h2 { color: #135770 } svg { width: 220px; display: block }
+        img { max-width: min(100%, 240px) }
+      </style></head><body><main>
+      <h2>HTML field notes</h2>
+      <button id="units">Millimeters</button>
+      <p id="reading">On day 6, the difference in mean height was 1.8 cm.</p>
+      <svg viewBox="0 0 220 40" role="img" aria-label="Seedling height chart">
+        <polyline points="0,35 50,28 100,20 165,22 220,5" fill="none" stroke="seagreen" />
+      </svg>
+      <canvas width="220" height="25" aria-label="Canvas rainfall chart"></canvas>
+      <details><summary>More data</summary><p>Rain gauge readings</p></details>
       <a href="#measurements">Jump to measurements</a>
-      <a href="./attachment/station-observations.txt"><img src="./figure.png" alt="Author-linked plot"></a>
+      <a id="linked" href="./attachment/station-observations.txt"><img src="./figure.png" srcset="https://example.invalid/alternate-plot.png 2x" alt="Author-linked plot"></a>
+      <a href="not-in-package.txt">Missing attachment</a>
       ${Array.from(
         { length: 32 },
         (_, i) =>
           `<img src="${prefixes[i % prefixes.length]}figure.png" alt="Repeated plot ${i + 1}">`
       ).join('')}
       ${prefixes.map((prefix, i) => `<a href="${prefix}.resources/skill/test">Skill ${i + 1}</a>`).join('')}
-      <svg><text>Inline SVG text</text></svg>
       <img src="vector.svg" alt="SVG file">
-      <details><summary>Interactive summary</summary>Hidden detail</details>
-      <button>Interactive button</button>
       <img src="./broken-plot.png" alt="Unavailable plot">
       ${budgetImages.map(({ name }, i) => `<img src="${name}" alt="Budget plot ${i}">`).join('')}
-      ${'<div>'.repeat(64)}Beyond note depth${'</div>'.repeat(64)}
       <img src="https://example.invalid/remote.png" alt="Remote plot">
       <iframe src="https://example.invalid/embed"></iframe>
-      <script type="text/plain">Ignored note script</script>
-      <h3 id="measurements" onpointerover="discard" style="position:fixed">Measurements</h3>
+      <h3 id="measurements">Measurements</h3>
       <table><tr><th>Flow</th><td>42</td></tr></table>
-      </main></body></html>`
+      <script>
+        const chart = document.querySelector('canvas').getContext('2d');
+        chart.fillStyle = '#135770';
+        chart.fillRect(0, 0, 180, 20);
+        document.querySelector('#units').onclick = () =>
+          document.querySelector('#reading').textContent = 'On day 6, the difference in mean height was 18 mm.';
+        const isolated = operation => { try { operation(); return false; } catch { return true; } };
+        document.body.dataset.isolated = String(isolated(() => parent.document) &&
+          isolated(() => localStorage.length) && isolated(() => document.cookie));
+        document.body.dataset.popup = String(window.open('https://example.invalid/popup') === null);
+        window.top.postMessage({href: './attachment/station-observations.txt'}, '*');
+        document.querySelector('#linked').click();
+        fetch('https://example.invalid/data').catch(() => {});
+      </script></main></body></html>`
       const remoteRequests: string[] = []
       let plotRequests = 0
       let svgRequests = 0
@@ -1054,11 +1077,10 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
 
       for (const detail of [true, false]) {
         const page = await context.newPage()
-        await page.goto(`${web}${detailPath}${detail ? '' : '/replay'}`, {
+        const url = `${web}${detailPath}${detail ? '' : '/replay'}`
+        await page.goto(url, {
           waitUntil: 'domcontentloaded'
         })
-        const consent = page.getByRole('button', { name: 'Reject non-essential' })
-        if (await consent.isVisible()) await consent.click()
         await page
           .getByRole('button', {
             name: detail ? 'Session package attachments' : 'Attachments',
@@ -1066,86 +1088,295 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
           })
           .click()
         if (!detail) {
-          await expect(page.getByRole('heading', { name: 'HTML field notes' })).toHaveCount(0)
+          await expect(page.locator('[title="Preview of introduction.html"]')).toHaveCount(0)
           await page.getByRole('button', { name: 'Preview introduction.html' }).click()
         }
-        const heading = page.getByRole('heading', { name: 'HTML field notes' })
+        const preview = page.frameLocator('[title="Preview of introduction.html"]')
+        const frame = preview.frameLocator('[title="HTML introduction document"]')
+        const heading = frame.getByRole('heading', { name: 'HTML field notes' })
         await expect(heading).toBeVisible()
-        await expect(heading).toHaveCSS('text-align', 'center')
-        await expect(heading).toHaveCSS('color', 'rgb(17, 51, 85)')
-        const plot = page.getByRole('link', { name: 'Author-linked plot', exact: true })
-        await expect(plot).toHaveAttribute('target', '_blank')
-        await expect(plot).toHaveAttribute('rel', 'noopener')
-        await expect(plot).toHaveAttribute('href', /rainfall\/attachment\?file=att_1&/)
-        await expect(plot.locator('a')).toHaveCount(0)
-        const repetitions = page.getByRole('img', { name: /^Repeated plot \d+$/ })
-        await expect(repetitions).toHaveCount(32)
-        const original = await plot.getByRole('img').getAttribute('src')
-        expect(original).toMatch(/^blob:/)
+        await expect(heading).toHaveCSS('color', 'rgb(19, 87, 112)')
+        await expect(frame.getByRole('img', { name: 'Seedling height chart' })).toBeVisible()
+        const pixel = await frame.locator('canvas').evaluate((element) => {
+          const context = (element as HTMLCanvasElement).getContext('2d')
+          return context && Array.from(context.getImageData(1, 1, 1, 1).data)
+        })
+        expect(pixel).toEqual([19, 87, 112, 255])
+        await frame.getByRole('button', { name: 'Millimeters' }).click()
+        await expect(frame.getByText(/18 mm/)).toBeVisible()
+        await frame.getByText('More data').click()
+        await expect(frame.getByText('Rain gauge readings')).toBeVisible()
+        await expect(frame.locator('body')).toHaveAttribute('data-isolated', 'true')
+        await expect(frame.locator('body')).toHaveAttribute('data-popup', 'true')
+        expect(context.pages()).toHaveLength(1)
+
+        const images = frame.getByAltText(/^Repeated plot/)
+        await expect(images).toHaveCount(32)
         await expect
           .poll(() =>
-            repetitions.evaluateAll(
-              (images, url) =>
-                images.length === 32 &&
-                images.every(
-                  (image) =>
-                    image.getAttribute('src') === url &&
-                    (image as HTMLImageElement).naturalWidth > 0
-                ),
-              original
+            images.evaluateAll(
+              (nodes) =>
+                new Set(nodes.map((node) => (node as HTMLImageElement).currentSrc)).size === 1 &&
+                nodes.every((node) => (node as HTMLImageElement).naturalWidth > 0)
             )
           )
           .toBe(true)
-        for (let i = 0; i < prefixes.length; i++) {
-          const image = repetitions.nth(i)
-          await expect(image.locator('..')).toHaveAttribute(
-            'href',
-            /rainfall\/attachment\?file=att_2&/
-          )
-          await expect(
-            page.getByRole('link', { name: `Skill ${i + 1}`, exact: true })
-          ).toHaveAttribute('href', /rainfall\/attachment\?file=att_skill&/)
-        }
-        await expect(page.getByRole('link', { name: 'SVG file (Image unavailable)' })).toBeVisible()
-        await expect(page.getByRole('img', { name: 'SVG file' })).toHaveCount(0)
-        await expect(
-          page.getByText(/Inline SVG text|Interactive summary|Hidden detail|Interactive button/)
-        ).toHaveCount(0)
-        await expect(
-          page.getByRole('link', { name: 'Unavailable plot (Image unavailable)' })
-        ).toBeVisible()
-        await expect(
-          page.getByRole('link', { name: 'Budget plot 3 (Image unavailable)' })
-        ).toBeVisible()
-        await expect(page.getByText('Beyond note depth', { exact: true })).toHaveCount(0)
-        await expect(page.getByText('Some note content could not be displayed.')).toBeVisible()
-        await expect(page.getByRole('img', { name: 'Unavailable plot' })).toHaveCount(0)
-        await expect(page.getByRole('img', { name: 'Remote plot' })).toHaveCount(0)
-        await expect(page.getByText(/Ignored note script|Private note title/)).toHaveCount(0)
-        await expect(page.getByRole('row', { name: 'Flow 42' })).toBeVisible()
-        const target = page.getByRole('heading', { name: 'Measurements', exact: true })
-        expect(await target.getAttribute('onpointerover')).toBeNull()
-        await expect(target).toHaveCSS('position', 'static')
-        await page.getByRole('link', { name: 'Jump to measurements' }).click()
-        expect(decodeURIComponent(new URL(page.url()).hash.slice(1))).toBe(
-          await target.getAttribute('id')
+        await expect(frame.getByAltText('Author-linked plot')).toHaveAttribute(
+          'src',
+          /^blob:null\//
         )
-        await expect(
-          page.getByRole('button', { name: /^(Preview )?introduction\.md$/ })
-        ).toHaveCount(0)
+        expect(await page.evaluate(() => devicePixelRatio)).toBe(2)
+        expect(await frame.getByAltText('Author-linked plot').getAttribute('srcset')).toBeNull()
+        await expect
+          .poll(() =>
+            frame
+              .getByAltText('Author-linked plot')
+              .evaluate((node) => (node as HTMLImageElement).naturalWidth)
+          )
+          .toBeGreaterThan(0)
+        await dismissConsent(page)
         await capture(
           page,
           profile,
-          `23-html-path-vectors-${detail ? 'detail' : 'replay'}`,
-          heading
+          `23-html-interactive-${detail ? 'detail' : 'replay'}`,
+          page.locator('[title="Preview of introduction.html"]')
         )
+        const openTab = async (locator: Locator, filename: string) => {
+          await page.bringToFront()
+          const [tab] = await Promise.all([context.waitForEvent('page'), locator.click()])
+          await expect(tab.getByRole('heading', { name: filename, exact: true })).toBeVisible({
+            timeout: 15_000
+          })
+          expect(await tab.evaluate(() => window.opener)).toBe(null)
+          return tab
+        }
+        const tab = await openTab(
+          frame.getByRole('link', { name: 'Author-linked plot' }),
+          'station-observations.txt'
+        )
+        await tab.reload({ waitUntil: 'domcontentloaded' })
+        await expect(tab.getByText(observations)).toBeVisible({ timeout: 15_000 })
+        await tab.close()
+        const imageTab = await openTab(
+          frame.getByAltText('Repeated plot 1', { exact: true }),
+          'figure.png'
+        )
+        await imageTab.close()
+        const skill = await openTab(
+          frame.getByRole('link', { name: 'Skill 4', exact: true }),
+          'test.zip'
+        )
+        await skill.close()
+        await frame.getByRole('link', { name: 'Missing attachment' }).click()
+        await expect(
+          page.getByRole('alert').filter({ hasText: 'available package attachment' })
+        ).toBeVisible()
+        await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
+        await frame.getByRole('link', { name: 'Jump to measurements' }).click()
+        await expect(frame.locator(':target')).toHaveText('Measurements')
+        await expect(page).toHaveURL(url)
+        await expect(
+          page.getByRole('button', { name: /^(Preview )?introduction\.md$/ })
+        ).toHaveCount(0)
+
         await page.close()
       }
-      expect(plotRequests).toBe(2)
+      expect(plotRequests).toBe(4)
       expect(svgRequests).toBe(0)
       expect(remoteRequests).toEqual([])
       expect(budgetRequests).toHaveLength(6)
       expect(budgetRequests.some((path) => path.endsWith('budget-3.png'))).toBe(false)
+    },
+    ['desktop'],
+    { deviceScaleFactor: 2 }
+  )
+}
+
+export async function verifyHtmlIntroductionArchive(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context, profile) => {
+      const slug = 'interactive-introduction-archive'
+      const url = `${web}${galleryPath}/${slug}`
+      for (const detail of [true, false]) {
+        const page = await context.newPage()
+        const packageCount = await packagesServed(api)
+        await page.goto(detail ? url : `${url}/replay`, { waitUntil: 'domcontentloaded' })
+        await dismissConsent(page)
+        await revealHtmlIntroduction(page, detail, true)
+        const frame = htmlIntroductionFrame(page)
+        await expect(
+          frame.getByRole('heading', { name: 'Seedling growth over six days' })
+        ).toBeVisible({ timeout: 15_000 })
+        expect(await packagesServed(api)).toBe(packageCount + 1)
+        await frame.getByRole('button', { name: 'Millimeters' }).click()
+        await expect(frame.getByText(/18 mm/)).toBeVisible()
+        await expect(frame.getByAltText('Seedling height trend')).toHaveAttribute(
+          'src',
+          /^blob:null\//
+        )
+        await capture(
+          page,
+          profile,
+          `24-html-archive-${detail ? 'detail' : 'replay'}`,
+          page.locator('[title="Preview of introduction.html"]')
+        )
+        const [tab] = await Promise.all([
+          context.waitForEvent('page'),
+          frame.getByRole('link', { name: 'Open example_data.csv' }).click()
+        ])
+        await expect(tab.getByRole('heading', { name: 'example_data.csv' })).toBeVisible({
+          timeout: 15_000
+        })
+        await tab.reload({ waitUntil: 'domcontentloaded' })
+        await expect(tab.getByRole('row', { name: '6 5.6' })).toBeVisible({ timeout: 15_000 })
+        await tab.close()
+        await page.close()
+      }
+    },
+    ['desktop']
+  )
+}
+
+const htmlIntroductionFrame = (page: Page) =>
+  page
+    .frameLocator('[title="Preview of introduction.html"]')
+    .frameLocator('[title="HTML introduction document"]')
+
+async function dismissConsent(page: Page) {
+  const consent = page.getByRole('button', { name: 'Reject non-essential' })
+  if (await consent.isVisible()) await consent.click()
+}
+
+async function revealHtmlIntroduction(page: Page, detail: boolean, archive = false) {
+  await page
+    .getByRole('button', {
+      name: detail ? 'Session package attachments' : 'Attachments',
+      exact: true
+    })
+    .click({ timeout: 30_000 })
+  if (detail && archive) await page.getByRole('button', { name: 'Check the full package' }).click()
+  if (!detail) await page.getByRole('button', { name: 'Preview introduction.html' }).click()
+}
+
+export async function verifyHtmlIntroductionLimits(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context, profile) => {
+      const base = `${api}/use-case-manifest/interactive-introduction/attachment/`
+      const url = `${web}${galleryPath}/interactive-introduction`
+      const MiB = 1024 ** 2
+      const max = 8 * MiB
+      const sizes = process.env.CASE_ATTACHMENT_HTML_BENCHMARK
+        ? [100 * 1024, MiB, 2 * MiB, 5 * MiB, max, max + 1]
+        : [max, max + 1]
+      const configure = async (size: number, corrupt = false) => {
+        const response = await fetch(`${api}/__mock/use-case-manifest`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            mode: 'detail-attachments',
+            htmlIntroductionBytes: size,
+            corruptHtmlIntroduction: corrupt
+          })
+        })
+        expect(response.ok).toBe(true)
+      }
+      const measurements = []
+      for (const detail of [true, false]) {
+        const page = await context.newPage()
+        let htmlRequests = 0
+        page.on('request', (request) => {
+          if (request.url() === `${base}introduction.html` && !request.serviceWorker())
+            htmlRequests++
+        })
+        const cdp = await context.newCDPSession(page)
+        const heap = async () => {
+          await cdp.send('HeapProfiler.collectGarbage')
+          return cdp.send('Runtime.getHeapUsage')
+        }
+        for (const size of sizes) {
+          await configure(size)
+          await page.goto(detail ? url : `${url}/replay`, { waitUntil: 'domcontentloaded' })
+          await dismissConsent(page)
+          const trigger = page.getByRole('button', {
+            name: detail ? 'Session package attachments' : 'Attachments',
+            exact: true
+          })
+          await expect(trigger).toBeVisible({ timeout: 30_000 })
+          const initial = await heap()
+          const count = htmlRequests
+          const started = performance.now()
+          const close = page.getByRole('button', {
+            name: detail ? 'Close attachment preview' : 'Close preview'
+          })
+          if (size <= max) {
+            await revealHtmlIntroduction(page, detail)
+            const frame = htmlIntroductionFrame(page)
+            await expect(
+              frame.getByRole('heading', { name: 'Seedling growth over six days' })
+            ).toBeVisible()
+            const firstScreenMs = Math.round(performance.now() - started)
+            await frame.getByRole('button', { name: 'Millimeters' }).click()
+            await expect(frame.getByText(/18 mm/)).toBeVisible()
+            expect(htmlRequests - count).toBe(1)
+            const open = await heap()
+            await close.click()
+            await expect(page.locator('[title="Preview of introduction.html"]')).toHaveCount(0)
+            expect(page.frames()).toHaveLength(1)
+            const closed = await heap()
+            measurements.push({
+              surface: detail ? 'detail' : 'replay',
+              size,
+              firstScreenMs,
+              baselineKiB: Math.round(initial.usedSize / 1024),
+              openedKiB: Math.round(open.usedSize / 1024),
+              closedKiB: Math.round(closed.usedSize / 1024),
+              framesAfterClose: page.frames().length
+            })
+          } else {
+            await trigger.click()
+            const limit = page.getByText(
+              'This HTML introduction exceeds the 8 MiB preview limit. Download it to view it.'
+            )
+            await expect(limit).toBeVisible()
+            const fallbackMs = Math.round(performance.now() - started)
+            await expect(page.locator('[title="Preview of introduction.html"]')).toHaveCount(0)
+            expect(htmlRequests - count).toBe(0)
+            const button = page.getByRole('button', { name: 'Download introduction.html' })
+            await configure(size, true)
+            await button.click()
+            await expect(
+              page.getByRole('alert').filter({ hasText: 'Could not verify or download' })
+            ).toBeVisible()
+            await configure(size)
+            const [download] = await Promise.all([page.waitForEvent('download'), button.click()])
+            const bytes = new Uint8Array(await Bun.file(await download.path()).arrayBuffer())
+            const { files } = await (await fetch(`${base}attachment.json`)).json()
+            const file = files.find(({ name }: { name: string }) => name === 'introduction.html')
+            expect(bytes.length).toBe(size)
+            expect(Bun.CryptoHasher.hash('sha256', bytes, 'hex')).toBe(file.sha256)
+            await download.delete()
+            measurements.push({
+              surface: detail ? 'detail' : 'replay',
+              size,
+              fallbackMs,
+              previewRequests: htmlRequests - count - 2,
+              verifiedDownloadBytes: bytes.length
+            })
+            await capture(
+              page,
+              profile,
+              `25-html-over-limit-${detail ? 'detail' : 'replay'}`,
+              limit
+            )
+          }
+        }
+        await page.close()
+      }
+      if (process.env.CASE_ATTACHMENT_HTML_BENCHMARK)
+        process.stdout.write(`HTML_INTRODUCTION_BENCHMARK ${JSON.stringify(measurements)}\n`)
     },
     ['desktop']
   )

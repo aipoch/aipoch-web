@@ -8,24 +8,34 @@ import {
   assertSameAttachmentSession,
   attachmentUrl,
   discoverAttachments,
+  downloadVerifiedAttachmentBlob,
+  HTML_INTRODUCTION_DOWNLOAD_NOTICE,
   loadAttachmentIndex,
   MAX_ATTACHMENT_PREVIEW_BYTES,
+  MAX_HTML_INTRODUCTION_BYTES,
   previewAttachmentBlob,
   previewAttachmentText,
+  readHtmlIntroduction,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
 import {
   type AttachmentFile,
   type AttachmentIndex,
   type ReplayAttachments as AttachmentSource,
-  introductionName
+  isHtmlIntroduction
 } from '@/lib/science-package/attachment-index'
 import { formatByteSize } from './artifact-preview'
 import { attachmentFolderLabel } from './attachment-presentation'
 import { downloadFileBlob } from './file-download-link'
+import { VerifiedAttachmentDownload } from './verified-attachment-download'
 
 const AttachmentNote = dynamic(
   () => import('./attachment-note').then((module) => module.AttachmentNote),
+  { ssr: false, loading: () => <p role="status">Loading preview…</p> }
+)
+
+const AttachmentHtmlPreview = dynamic(
+  () => import('./attachment-html-preview').then((module) => module.AttachmentHtmlPreview),
   { ssr: false, loading: () => <p role="status">Loading preview…</p> }
 )
 
@@ -42,13 +52,14 @@ const kinds = { skill: 'Skill', connector: 'Connector', specialist: 'Specialist'
 const control =
   'rounded text-sm font-medium text-[#484a43] underline decoration-[#a7a89e] underline-offset-4 hover:text-[#10110f] focus-visible:outline-2 focus-visible:outline-offset-2'
 
-const isHtmlNote = (file: AttachmentFile, index?: AttachmentIndex) =>
-  index?.introductionFormat === 'html' && file.name === introductionName(index)
-
-const canPreview = (file: AttachmentFile, index?: AttachmentIndex) =>
-  !file.resource &&
-  file.size <= MAX_ATTACHMENT_PREVIEW_BYTES &&
-  (isHtmlNote(file, index) || /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name))
+const canPreview = (file: AttachmentFile, index?: AttachmentIndex) => {
+  if (file.resource) return false
+  if (isHtmlIntroduction(file, index)) return file.size <= MAX_HTML_INTRODUCTION_BYTES
+  return (
+    file.size <= MAX_ATTACHMENT_PREVIEW_BYTES &&
+    /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name)
+  )
+}
 
 async function discoverReplayAttachments(
   source: ExtractedSource,
@@ -131,11 +142,23 @@ function AttachmentList({
     previewRequest.current = controller
     setPreview({ status: 'loading', file })
     let current = file
+    const readText = async (
+      source: CdnSource,
+      file: AttachmentFile,
+      index?: AttachmentIndex,
+      refresh = false
+    ) =>
+      isHtmlIntroduction(file, index)
+        ? readHtmlIntroduction(
+            await previewAttachmentBlob(source.base, file, controller.signal, refresh),
+            controller.signal
+          )
+        : previewAttachmentText(source.base, file, controller.signal, refresh)
     try {
       let text: string
       if ('base' in source) {
         try {
-          text = await previewAttachmentText(source.base, file, controller.signal)
+          text = await readText(source, file, index)
         } catch (error) {
           if (!(error instanceof AttachmentMismatch)) throw error
           const updated = await refreshAttachmentIndex(source, index, controller.signal)
@@ -146,11 +169,24 @@ function AttachmentList({
           }
           setIndex(updated.index)
           const replacement = updated.index.files.find(({ id }) => id === file.id)
-          if (!replacement || !canPreview(replacement, updated.index)) throw error
+          if (!replacement) throw error
           current = replacement
-          text = await previewAttachmentText(updated.source.base, current, controller.signal, true)
+          if (
+            isHtmlIntroduction(current, updated.index) &&
+            current.size > MAX_HTML_INTRODUCTION_BYTES
+          ) {
+            setPreview(undefined)
+            return
+          }
+          if (!canPreview(current, updated.index)) throw error
+          text = await readText(updated.source, current, updated.index, true)
         }
-      } else text = await source.files[file.id].text()
+      } else {
+        const blob = source.files[file.id]
+        text = isHtmlIntroduction(file, index)
+          ? await readHtmlIntroduction(blob, controller.signal)
+          : await blob.text()
+      }
       if (!controller.signal.aborted) setPreview({ status: 'ready', file: current, text })
     } catch {
       if (!controller.signal.aborted) setPreview({ status: 'error', file: current })
@@ -165,6 +201,9 @@ function AttachmentList({
         <span className="ml-2 whitespace-nowrap text-xs text-[#575853]">
           {formatByteSize(file.size)}
         </span>
+        {isHtmlIntroduction(file, index) && file.size > MAX_HTML_INTRODUCTION_BYTES && (
+          <span className="block text-xs text-[#575853]">{HTML_INTRODUCTION_DOWNLOAD_NOTICE}</span>
+        )}
       </span>
       <span className="flex shrink-0 items-center gap-3">
         {canPreview(file, index) ? (
@@ -177,7 +216,21 @@ function AttachmentList({
             Preview
           </button>
         ) : null}
-        {'base' in source ? (
+        {isHtmlIntroduction(file, index) ? (
+          <VerifiedAttachmentDownload
+            key={file.sha256}
+            name={file.name}
+            label={`Download ${file.name}`}
+            className={control}
+            read={async (signal) =>
+              'base' in source
+                ? downloadVerifiedAttachmentBlob(source.base, file, signal)
+                : source.files[file.id]
+            }
+          >
+            Download
+          </VerifiedAttachmentDownload>
+        ) : 'base' in source ? (
           <a
             className={control}
             href={attachmentUrl(source.base, file.name)}
@@ -210,7 +263,13 @@ function AttachmentList({
           aria-expanded={open}
           aria-controls={panelId}
           className="flex w-full items-center gap-2 rounded-xl p-4 text-left text-sm font-medium text-[#22231f] focus-visible:outline-2 focus-visible:outline-offset-2"
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            if (open && preview && isHtmlIntroduction(preview.file, index)) {
+              previewRequest.current?.abort()
+              setPreview(undefined)
+            }
+            setOpen(!open)
+          }}
         >
           <Paperclip className="size-4" aria-hidden="true" />
           Attachments
@@ -278,10 +337,17 @@ function AttachmentList({
                     <p role="alert">
                       Could not verify or read this attachment. Try opening it again.
                     </p>
-                  ) : isHtmlNote(preview.file, index) ||
-                    /\.(md|markdown)$/i.test(preview.file.name) ? (
+                  ) : isHtmlIntroduction(preview.file, index) ? (
+                    <AttachmentHtmlPreview
+                      key={`${preview.file.id}:${preview.file.sha256}`}
+                      file={preview.file}
+                      index={index}
+                      slug={slug}
+                      text={preview.text}
+                      readImage={readNoteImage}
+                    />
+                  ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
                     <AttachmentNote
-                      format={isHtmlNote(preview.file, index) ? 'html' : 'md'}
                       index={index}
                       slug={slug}
                       text={preview.text}
