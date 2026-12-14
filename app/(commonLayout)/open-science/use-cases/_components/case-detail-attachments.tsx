@@ -60,7 +60,8 @@ const FileImageContent = dynamic(
 type Discovery = Awaited<ReturnType<typeof checkAttachmentDiscovery>>
 type ExtractedSource = Exclude<Discovery, 'missing' | null>
 type ArchiveListing = Extract<ReplayAttachments, { index: AttachmentIndex }>
-type Listing = { source: ExtractedSource; index: AttachmentIndex } | ArchiveListing
+type ExtractedListing = { source: ExtractedSource; index: AttachmentIndex }
+type Listing = ExtractedListing | ArchiveListing
 
 type Panel =
   | { status: 'list-loading' | 'empty' }
@@ -189,6 +190,7 @@ function DetailAttachmentPanel({
   const previewHeading = useRef<HTMLHeadingElement>(null)
   const request = useRef<AbortController | null>(null)
   const acceptedIndex = useRef<AttachmentIndex>(undefined)
+  const initialListing = useRef<ExtractedListing>(undefined)
   const [discovery, setDiscovery] = useState<Discovery | 'error' | undefined>(
     extractedBaseUrl ? undefined : 'missing'
   )
@@ -214,14 +216,22 @@ function DetailAttachmentPanel({
   useEffect(() => {
     if (!extractedBaseUrl) return
     const controller = new AbortController()
-    checkAttachmentDiscovery(extractedBaseUrl, controller.signal).then(
-      (source) => {
-        if (!controller.signal.aborted) setDiscovery(source)
-      },
-      () => {
-        if (!controller.signal.aborted) setDiscovery('error')
+    const { signal } = controller
+    void (async () => {
+      let source: Discovery | 'error' = 'error'
+      try {
+        source = await checkAttachmentDiscovery(extractedBaseUrl, signal)
+        if (source && source !== 'missing') {
+          const index = await loadAttachmentIndex(source, signal)
+          signal.throwIfAborted()
+          if (index) initialListing.current = { source, index }
+          else source = null
+        }
+      } catch {
+        if (!signal.aborted) setPanel({ status: 'list-error' })
       }
-    )
+      if (!signal.aborted) setDiscovery(source)
+    })()
     return () => controller.abort()
   }, [extractedBaseUrl])
 
@@ -288,10 +298,14 @@ function DetailAttachmentPanel({
         setPanel({ status: 'empty' })
         return false
       }
-      currentListing = refreshed
+      if (!refreshed.index) {
+        hideEmptyListing()
+        return false
+      }
+      currentListing = { source: refreshed.source, index: refreshed.index }
       acceptedIndex.current = refreshed.index
       setDiscovery(refreshed.source)
-      setListing(refreshed)
+      setListing(currentListing)
       // A file can be renamed during a refresh. The same filename can also be reused by a new ID.
       const replacement = refreshed.index.files.find(({ id }) => id === currentFile.id)
       if (!replacement) {
@@ -324,6 +338,14 @@ function DetailAttachmentPanel({
     })
   }
 
+  const hideEmptyListing = () => {
+    setDiscovery(null)
+    setListing(undefined)
+    setPanel(undefined)
+    setHistory({ ids: [], position: -1 })
+    setExpanded(false)
+  }
+
   const showListing = async (
     next: Listing,
     signal: AbortSignal,
@@ -350,6 +372,12 @@ function DetailAttachmentPanel({
     setListing(undefined)
     setPanel({ status: 'list-loading' })
     try {
+      const initial = initialListing.current
+      initialListing.current = undefined
+      if (!refresh && initial) {
+        await showListing(initial, signal)
+        return
+      }
       const source =
         refresh || !discovery || discovery === 'error' || discovery === 'missing'
           ? await checkAttachmentDiscovery(extractedBaseUrl, signal, refresh)
@@ -364,7 +392,8 @@ function DetailAttachmentPanel({
       }
       const index = await loadAttachmentIndex(source, signal, refresh)
       signal.throwIfAborted()
-      await showListing({ source, index }, signal, file)
+      if (index) await showListing({ source, index }, signal, file)
+      else hideEmptyListing()
     } catch {
       if (!signal.aborted) setPanel({ status: 'list-error', file })
     }
@@ -375,17 +404,24 @@ function DetailAttachmentPanel({
     const signal = beginRequest()
     setPanel({ status: 'archive-loading', file })
     try {
-      const archive = await downloadAttachmentArchive(packageInfo, signal)
+      const { attachments, identity } = await downloadAttachmentArchive(packageInfo, signal)
       signal.throwIfAborted()
-      if (!archive) {
+      if (identity) {
+        if (discovery && typeof discovery !== 'string')
+          assertSameAttachmentSession(identity, discovery.identity)
+        assertSameAttachmentSession(identity, acceptedIndex.current)
+      }
+      if (attachments) {
+        await showListing(attachments, signal, file)
+      } else if (identity) {
+        hideEmptyListing()
+      } else {
         if (acceptedIndex.current || (discovery && typeof discovery !== 'string'))
           throw new Error('The verified package has no attachment index.')
         setDiscovery(null)
         setListing(undefined)
         setPanel({ status: 'empty' })
-        return
       }
-      await showListing(archive, signal, file)
     } catch (error) {
       if (!signal.aborted)
         setPanel({
@@ -485,7 +521,7 @@ function DetailAttachmentPanel({
     if (!panel)
       return (
         <p>
-          {listing?.index.files.length === 0
+          {listing?.index.files.length === 0 && listing.index.resourceReferences?.length
             ? 'This package lists reference-only resources.'
             : 'Select a file to preview or download.'}
         </p>
@@ -616,7 +652,7 @@ function DetailAttachmentPanel({
           }
           setExpanded(true)
           if (typeof discovery === 'string') setPanel({ status: 'list-error' })
-          else void loadList()
+          else if (panel?.status !== 'list-error') void loadList()
         }}
       >
         <Paperclip className={styles.clip} size={17} aria-hidden="true" />

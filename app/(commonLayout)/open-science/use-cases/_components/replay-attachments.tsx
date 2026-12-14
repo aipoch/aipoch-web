@@ -63,18 +63,20 @@ async function discoverReplayAttachments(
 function AttachmentList({
   slug,
   source,
+  initialIndex,
   onRemoved
 }: {
   slug: string
   source: Source
+  initialIndex?: AttachmentIndex
   onRemoved?: () => void
 }) {
   const panelId = useId()
   const [open, setOpen] = useState(false)
   const [index, setIndex] = useState<AttachmentIndex | undefined>(
-    'index' in source ? source.index : undefined
+    'index' in source ? source.index : initialIndex
   )
-  const [indexFailed, setIndexFailed] = useState(false)
+  const [indexFailed, setIndexFailed] = useState(!index)
   const [preview, setPreview] = useState<Preview>()
   const indexRequest = useRef<AbortController | null>(null)
   const previewRequest = useRef<AbortController | null>(null)
@@ -86,22 +88,17 @@ function AttachmentList({
     []
   )
 
-  const refreshSource = async (source: CdnSource, signal: AbortSignal) => {
-    const current = await discoverReplayAttachments(source, signal, true)
-    if (!current && !signal.aborted) onRemoved?.()
-    return current
-  }
-
-  const requestIndex = async (refresh = false) => {
+  const retryIndex = async () => {
     if (!('base' in source) || indexRequest.current) return
     const controller = new AbortController()
     indexRequest.current = controller
     setIndexFailed(false)
     try {
-      const current = refresh ? await refreshSource(source, controller.signal) : source
-      if (!current) return
-      const loaded = await loadAttachmentIndex(current, controller.signal, refresh)
-      if (!controller.signal.aborted) setIndex(loaded)
+      const current = await discoverReplayAttachments(source, controller.signal, true)
+      const loaded = current && (await loadAttachmentIndex(current, controller.signal, true))
+      if (controller.signal.aborted) return
+      if (loaded) setIndex(loaded)
+      else onRemoved?.()
     } catch {
       if (!controller.signal.aborted) setIndexFailed(true)
     } finally {
@@ -143,7 +140,7 @@ function AttachmentList({
           if (!(error instanceof AttachmentMismatch)) throw error
           const updated = await refreshAttachmentIndex(source, index, controller.signal)
           if (controller.signal.aborted) return
-          if (!updated) {
+          if (!updated?.index) {
             onRemoved?.()
             return
           }
@@ -213,10 +210,7 @@ function AttachmentList({
           aria-expanded={open}
           aria-controls={panelId}
           className="flex w-full items-center gap-2 rounded-xl p-4 text-left text-sm font-medium text-[#22231f] focus-visible:outline-2 focus-visible:outline-offset-2"
-          onClick={() => {
-            setOpen(!open)
-            if (!open && !index && !indexFailed) void requestIndex()
-          }}
+          onClick={() => setOpen(!open)}
         >
           <Paperclip className="size-4" aria-hidden="true" />
           Attachments
@@ -304,7 +298,7 @@ function AttachmentList({
           ) : indexFailed ? (
             <div role="alert">
               Could not load attachments.{' '}
-              <button type="button" className={control} onClick={() => void requestIndex(true)}>
+              <button type="button" className={control} onClick={() => void retryIndex()}>
                 Retry
               </button>
             </div>
@@ -318,18 +312,28 @@ function AttachmentList({
 }
 
 function ExtractedAttachments({ slug, source }: { slug: string; source: ExtractedSource }) {
-  const [state, setState] = useState<CdnSource | 'error' | null>(null)
+  const [state, setState] = useState<
+    { source: CdnSource; index?: AttachmentIndex } | 'error' | null
+  >(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    discoverReplayAttachments(source, controller.signal, attempt > 0).then(
-      (source) => {
-        if (!controller.signal.aborted) setState(source)
-      },
-      () => {
-        if (!controller.signal.aborted) setState('error')
+    const { signal } = controller
+    const refresh = attempt > 0
+    void (async () => {
+      let current: CdnSource | null = null
+      try {
+        current = await discoverReplayAttachments(source, signal, refresh)
+        if (!current) {
+          if (!signal.aborted) setState(null)
+          return
+        }
+        const index = await loadAttachmentIndex(current, signal, refresh)
+        if (!signal.aborted) setState(index ? { source: current, index } : null)
+      } catch {
+        if (!signal.aborted) setState(current ? { source: current } : 'error')
       }
-    )
+    })()
     return () => controller.abort()
   }, [source, attempt])
   if (state === 'error')
@@ -342,7 +346,12 @@ function ExtractedAttachments({ slug, source }: { slug: string; source: Extracte
       </div>
     )
   return state ? (
-    <AttachmentList slug={slug} source={state} onRemoved={() => setState(null)} />
+    <AttachmentList
+      slug={slug}
+      source={state.source}
+      initialIndex={state.index}
+      onRemoved={() => setState(null)}
+    />
   ) : null
 }
 

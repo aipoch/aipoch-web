@@ -35,10 +35,13 @@ export async function loadAttachmentTarget(
     : 'missing'
   if (!source) throw new Error('This case no longer has attachments.')
   const archive = source === 'missing' ? await downloadAttachmentArchive(info, signal) : undefined
+  const identity = source === 'missing' ? archive?.identity : source.identity
   const index =
-    source === 'missing' ? archive?.index : await loadAttachmentIndex(source, signal, true)
+    source === 'missing'
+      ? archive?.attachments?.index
+      : await loadAttachmentIndex(source, signal, true)
+  if (identity) assertSameAttachmentSession(identity, locator)
   if (!index) throw new Error('This case has no attachment index.')
-  assertSameAttachmentSession(index, locator)
   const file = index.files.find((row) => row.id === locator.id && row.sha256 === locator.sha256)
   if (!file) throw new Error('This attachment version is no longer available.')
   if (source !== 'missing')
@@ -48,17 +51,18 @@ export async function loadAttachmentTarget(
       read: (target, signal) => previewAttachmentBlob(source.base, target, signal),
       download: (signal) => downloadVerifiedAttachmentBlob(source.base, file, signal)
     }
-  if (!archive) throw new Error('This case has no attachments.')
+  const attachments = archive?.attachments
+  if (!attachments) throw new Error('This case has no attachments.')
   return {
     index,
     file,
     read: async (target, signal) => {
       signal.throwIfAborted()
-      return archive.files[target.id]
+      return attachments.files[target.id]
     },
     download: async (signal) => {
       signal.throwIfAborted()
-      return archive.files[file.id]
+      return attachments.files[file.id]
     }
   }
 }

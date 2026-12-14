@@ -245,12 +245,13 @@ export function introductionName(index: Pick<AttachmentIndex, 'introductionForma
 }
 
 /** Apply after verification so an inactive legacy member cannot bypass archive integrity checks. */
-export function visibleAttachmentIndex(index: AttachmentIndex): AttachmentIndex {
+export function visibleAttachmentIndex(index: AttachmentIndex): AttachmentIndex | undefined {
   const selected = introductionName(index)
   const files = index.files.filter(
     ({ name }) =>
       !['introduction.html', PACKAGE_NOTE_FILENAME].includes(name.toLowerCase()) ||
       name === selected
   )
+  if (!files.length && !index.resourceReferences?.length) return undefined
   return files.length === index.files.length ? index : { ...index, files }
 }

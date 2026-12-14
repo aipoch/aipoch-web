@@ -127,6 +127,20 @@ test('resolves native note destinations by filename or exact resource identity',
   expect(html).toContain('Reference only')
 })
 
+test('Markdown resolves all native path variants to the same indexed file IDs', () => {
+  const resource = { kind: 'skill' as const, id: 'test', name: 'Test skill' }
+  const fixture = { ...index, files: [...index.files, { ...file('test.zip'), resource }] }
+  const prefixes = ['./', '', 'attachment/', './attachment/']
+  const text = prefixes
+    .map((prefix) => `![Figure](${prefix}figure.png) [Skill](${prefix}.resources/skill/test)`)
+    .join('\n\n')
+  const html = renderToStaticMarkup(
+    <AttachmentNote format="md" {...reader} index={fixture} text={text} />
+  )
+  expect(html.match(/\?file=figure\.png&amp;/g)).toHaveLength(4)
+  expect(html.match(/\?file=test\.zip&amp;/g)).toHaveLength(4)
+})
+
 test('Markdown anchors resolve within the note', () => {
   const html = markdown('[Jump](#flow-rate)\n\n## Flow rate')
   const headingId = html.match(/<h2 id="([^"]*)">Flow rate/)?.[1]

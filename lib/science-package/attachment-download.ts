@@ -124,8 +124,8 @@ export async function refreshAttachmentIndex(
   const latest = await discoverAttachments(source.extractedBaseUrl, signal, true)
   if (!latest) return null
   assertSameAttachmentSession(latest.identity, source.identity)
+  assertSameAttachmentSession(latest.identity, previous)
   const index = await loadAttachmentIndex(latest, signal, true)
-  assertSameAttachmentSession(index, previous)
   return { source: latest, index }
 }
 
@@ -141,7 +141,11 @@ export async function downloadAttachmentArchive(info: UseCasePackage, signal: Ab
     () => {},
     signal
   )
-  return (await readVerifiedPackage(archive, signal)).attachments
+  const { attachments, manifest } = await readVerifiedPackage(archive, signal)
+  const identity = manifest.requiredFeatures?.includes(ATTACHMENT_FEATURE)
+    ? { projectId: manifest.source.projectId, sessionId: manifest.source.sessionId }
+    : undefined
+  return { attachments, identity }
 }
 
 export async function previewAttachmentBlob(

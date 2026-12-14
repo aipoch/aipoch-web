@@ -221,10 +221,11 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
       throw new Error(`Package inventory verification failed: ${entry.path}`)
   }
   const features = manifest.requiredFeatures ?? []
+  const hasAttachmentIndex = features.includes(ATTACHMENT_FEATURE)
   let attachments:
     | Extract<NonNullable<UseCaseSession['attachments']>, { index: unknown }>
     | undefined
-  if (features.includes(ATTACHMENT_FEATURE)) {
+  if (hasAttachmentIndex) {
     if (!isAttachmentIdentity(manifest.source)) throw new Error('Invalid package source identity.')
     const index = parseAttachmentIndex(
       await readJson(objects.get(ATTACHMENT_INDEX), ATTACHMENT_INDEX, signal),
@@ -242,10 +243,11 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
       files[file.id] = entry.blob
     }
     const visible = visibleAttachmentIndex(index)
-    attachments = {
-      index: visible,
-      files: Object.fromEntries(visible.files.map(({ id }) => [id, files[id]]))
-    }
+    if (visible)
+      attachments = {
+        index: visible,
+        files: Object.fromEntries(visible.files.map(({ id }) => [id, files[id]]))
+      }
   } else if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature))) {
     throw new Error('Invalid package attachment feature declaration.')
   }
@@ -256,8 +258,9 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
   const session = sessionRecordFrom(
     await readJson<unknown>(objects.get('session.json'), 'session.json', signal)
   )
+  // The original index still claims the session even when its visible projection is empty.
   if (
-    attachments &&
+    hasAttachmentIndex &&
     (session.projectId !== manifest.source.projectId || session.id !== manifest.source.sessionId)
   )
     throw new Error('Package source identity mismatch.')

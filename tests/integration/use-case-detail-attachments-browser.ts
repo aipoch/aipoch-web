@@ -154,7 +154,7 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     await expect(banner).toHaveAttribute('aria-expanded', 'false')
     await expect(root).toHaveAttribute('data-attachment-expanded', 'false')
     await expect(panel).toHaveCount(0)
-    expect(network.assets()).toEqual([])
+    expect(network.assets()).toEqual([`attachment/${fileName.index}`])
     expect(network.packages()).toEqual([])
     expect(await packagesServed(api)).toBe(packageCount)
     const actions = page.getByRole('region', { name: 'Research actions' }).first()
@@ -383,7 +383,10 @@ export async function verifyCaseDetailAttachmentJourney(web: string, api: string
     await page.goto(`${web}${detailPath}`)
     await expect(title).toBeVisible()
     await expect(banner).toHaveAttribute('aria-expanded', 'false')
-    expect(network.assets()).toEqual(attachmentsBeforeDirectVisit)
+    expect(network.assets()).toEqual([
+      ...attachmentsBeforeDirectVisit,
+      `attachment/${fileName.index}`
+    ])
     expect(network.packages()).toEqual([])
     expect(await packagesServed(api)).toBe(packageCount)
   })
@@ -772,7 +775,7 @@ export async function verifyNativeAttachmentJourney(
       exact: true
     })
     await expect(banner).toBeVisible({ timeout: 15000 })
-    expect(attachmentRequests()).toEqual([])
+    expect(attachmentRequests()).toEqual(archive ? [] : ['attachment/attachment.json'])
     expect(await packagesServed(api)).toBe(packageCount + Number(!detail && archive))
     await activate(banner)
     if (detail && archive) {
@@ -862,12 +865,83 @@ export async function verifyNativeAttachmentJourney(
   })
 }
 
+export async function verifyEmptyLegacyHtmlAttachments(web: string, api: string) {
+  await withOfficialCases(
+    web,
+    api,
+    async (context, profile) => {
+      const base = `${api}/use-case-manifest/legacy-html/`
+      const path = `${web}${galleryPath}/legacy-html`
+      const index = `${base}attachment/attachment.json`
+      const archive = `${base}legacy-html.science`
+      const archiveRequests: string[] = []
+      const noteRequests: string[] = []
+      context.on('request', (request) => {
+        if (request.url() === archive && !request.serviceWorker()) archiveRequests.push(archive)
+        if (request.url() === `${base}attachment/introduction.html`)
+          noteRequests.push(request.url())
+      })
+      const page = await context.newPage()
+      const detailEntry = page.getByRole('button', { name: 'Session package attachments' })
+      const replayEntry = page.getByRole('button', { name: 'Attachments', exact: true })
+      const detailTitle = page.getByRole('heading', { name: 'Legacy HTML attachment', exact: true })
+      const replayBody = page.locator('.osp-session')
+      for (const replay of [false, true]) {
+        const [response] = await Promise.all([
+          page.waitForResponse(index),
+          page.goto(replay ? `${path}/replay` : path, { waitUntil: 'domcontentloaded' })
+        ])
+        expect(response.ok()).toBe(true)
+        expect((await response.json()).files).toHaveLength(1)
+        if (replay) await expect(replayBody).toBeAttached()
+        else await expect(detailTitle).toBeVisible()
+        await expect(page.getByText('This package lists reference-only resources.')).toHaveCount(0)
+        await capture(page, profile, `20-legacy-html-cdn-${replay ? 'replay' : 'detail'}`)
+        await expect(replay ? replayEntry : detailEntry).toHaveCount(0)
+      }
+      expect(archiveRequests).toEqual([])
+
+      await context.route(`${base}extracted/manifest.json`, (route) =>
+        route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
+      )
+      await page.goto(path)
+      await detailEntry.click()
+      const [verified] = await Promise.all([
+        page.waitForResponse(archive),
+        page.getByRole('button', { name: 'Check the full package' }).click()
+      ])
+      expect(verified.ok()).toBe(true)
+      await expect(detailEntry).toHaveCount(0)
+      await expect(page.getByRole('region', { name: 'Attachment preview' })).toHaveCount(0)
+      await expect(detailTitle).toBeVisible()
+      await capture(page, profile, '21-legacy-html-archive-detail')
+
+      await context.route(`${base}extracted/session.json`, (route) =>
+        route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
+      )
+      const [fallback] = await Promise.all([
+        page.waitForResponse(archive),
+        page.goto(`${path}/replay`, { waitUntil: 'domcontentloaded' })
+      ])
+      expect(fallback.ok()).toBe(true)
+      await expect(replayBody).toBeAttached()
+      await expect(replayEntry).toHaveCount(0)
+      await capture(page, profile, '22-legacy-html-archive-replay')
+      expect(archiveRequests).toHaveLength(2)
+      expect(noteRequests).toEqual([])
+    },
+    ['desktop']
+  )
+}
+
 export async function verifyHtmlAttachmentNote(web: string, api: string) {
   await withOfficialCases(
     web,
     api,
-    async (context) => {
-      const base = `${api}/use-case-manifest/rainfall/attachment/`
+    async (context, profile) => {
+      const caseBase = `${api}/use-case-manifest/rainfall/`
+      const base = `${caseBase}attachment/`
+      const prefixes = ['./', '', 'attachment/', './attachment/']
       const budgetImages = Array.from({ length: 4 }, (_, i) => ({
         id: `att_budget${i}`,
         name: `budget-${i}.png`,
@@ -876,8 +950,17 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       const html = `<!doctype html><html><head><title>Private note title</title></head><body><main>
       <h2 style="text-align:center;color:#135">HTML field notes</h2>
       <a href="#measurements">Jump to measurements</a>
-      <a href="./attachment/river-discharge.png"><img src="river-discharge.png" alt="Plot"></a>
-      <img src="./river-discharge.png" alt="Repeated plot">
+      <a href="./attachment/station-observations.txt"><img src="./figure.png" alt="Author-linked plot"></a>
+      ${Array.from(
+        { length: 32 },
+        (_, i) =>
+          `<img src="${prefixes[i % prefixes.length]}figure.png" alt="Repeated plot ${i + 1}">`
+      ).join('')}
+      ${prefixes.map((prefix, i) => `<a href="${prefix}.resources/skill/test">Skill ${i + 1}</a>`).join('')}
+      <svg><text>Inline SVG text</text></svg>
+      <img src="vector.svg" alt="SVG file">
+      <details><summary>Interactive summary</summary>Hidden detail</details>
+      <button>Interactive button</button>
       <img src="./broken-plot.png" alt="Unavailable plot">
       ${budgetImages.map(({ name }, i) => `<img src="${name}" alt="Budget plot ${i}">`).join('')}
       ${'<div>'.repeat(64)}Beyond note depth${'</div>'.repeat(64)}
@@ -888,6 +971,22 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       <table><tr><th>Flow</th><td>42</td></tr></table>
       </main></body></html>`
       const remoteRequests: string[] = []
+      let plotRequests = 0
+      let svgRequests = 0
+      await context.route(`${base}figure.png`, async (route) => {
+        plotRequests++
+        await route.fulfill({ response: await route.fetch({ url: base + fileName.image }) })
+      })
+      await context.route(`${base}vector.svg`, (route) => {
+        svgRequests++
+        return route.abort()
+      })
+      await context.route(`${caseBase}extracted/manifest.json`, async (route) => {
+        const response = await route.fetch()
+        const manifest = await response.json()
+        manifest.requiredFeatures.push('attachment-resources-v1')
+        await route.fulfill({ response, json: manifest })
+      })
       const budgetRequests: string[] = []
       await context.route(`${base}budget-*.png`, (route) => {
         budgetRequests.push(new URL(route.request().url()).pathname)
@@ -903,7 +1002,23 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         const note = index.files.find(({ name }: { name: string }) => name === 'introduction.md')
         const plot = index.files.find(({ name }: { name: string }) => name === fileName.image)
         index.introductionFormat = 'html'
+        plot.name = 'figure.png'
         index.files.push(
+          {
+            ...plot,
+            id: 'att_vector',
+            name: 'vector.svg',
+            originalName: 'vector.svg',
+            mimeType: 'image/svg+xml'
+          },
+          {
+            ...note,
+            id: 'att_skill',
+            name: 'test.zip',
+            originalName: 'test.zip',
+            mimeType: 'application/zip',
+            resource: { kind: 'skill', id: 'test', name: 'Packaged test skill' }
+          },
           {
             ...note,
             id: 'att_htmlNote',
@@ -958,23 +1073,44 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         await expect(heading).toBeVisible()
         await expect(heading).toHaveCSS('text-align', 'center')
         await expect(heading).toHaveCSS('color', 'rgb(17, 51, 85)')
-        const plot = page.getByRole('link', { name: 'Plot', exact: true })
+        const plot = page.getByRole('link', { name: 'Author-linked plot', exact: true })
         await expect(plot).toHaveAttribute('target', '_blank')
         await expect(plot).toHaveAttribute('rel', 'noopener')
-        await expect(plot).toHaveAttribute(
-          'href',
-          /^\/open-science\/use-cases\/rainfall\/attachment\?file=/
-        )
+        await expect(plot).toHaveAttribute('href', /rainfall\/attachment\?file=att_1&/)
+        await expect(plot.locator('a')).toHaveCount(0)
+        const repetitions = page.getByRole('img', { name: /^Repeated plot \d+$/ })
+        await expect(repetitions).toHaveCount(32)
+        const original = await plot.getByRole('img').getAttribute('src')
+        expect(original).toMatch(/^blob:/)
         await expect
           .poll(() =>
-            plot.getByRole('img').evaluate((image: HTMLImageElement) => image.naturalWidth)
+            repetitions.evaluateAll(
+              (images, url) =>
+                images.length === 32 &&
+                images.every(
+                  (image) =>
+                    image.getAttribute('src') === url &&
+                    (image as HTMLImageElement).naturalWidth > 0
+                ),
+              original
+            )
           )
-          .toBeGreaterThan(0)
-        const repeated = page.getByRole('img', { name: 'Repeated plot', exact: true })
-        await expect(repeated).toHaveAttribute(
-          'src',
-          (await plot.getByRole('img').getAttribute('src')) ?? ''
-        )
+          .toBe(true)
+        for (let i = 0; i < prefixes.length; i++) {
+          const image = repetitions.nth(i)
+          await expect(image.locator('..')).toHaveAttribute(
+            'href',
+            /rainfall\/attachment\?file=att_2&/
+          )
+          await expect(
+            page.getByRole('link', { name: `Skill ${i + 1}`, exact: true })
+          ).toHaveAttribute('href', /rainfall\/attachment\?file=att_skill&/)
+        }
+        await expect(page.getByRole('link', { name: 'SVG file (Image unavailable)' })).toBeVisible()
+        await expect(page.getByRole('img', { name: 'SVG file' })).toHaveCount(0)
+        await expect(
+          page.getByText(/Inline SVG text|Interactive summary|Hidden detail|Interactive button/)
+        ).toHaveCount(0)
         await expect(
           page.getByRole('link', { name: 'Unavailable plot (Image unavailable)' })
         ).toBeVisible()
@@ -997,8 +1133,16 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         await expect(
           page.getByRole('button', { name: /^(Preview )?introduction\.md$/ })
         ).toHaveCount(0)
+        await capture(
+          page,
+          profile,
+          `23-html-path-vectors-${detail ? 'detail' : 'replay'}`,
+          heading
+        )
         await page.close()
       }
+      expect(plotRequests).toBe(2)
+      expect(svgRequests).toBe(0)
       expect(remoteRequests).toEqual([])
       expect(budgetRequests).toHaveLength(6)
       expect(budgetRequests.some((path) => path.endsWith('budget-3.png'))).toBe(false)

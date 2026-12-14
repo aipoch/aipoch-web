@@ -8,6 +8,7 @@ import {
   verifyCaseDetailAttachmentIdentity,
   verifyCaseDetailAttachmentJourney,
   verifyCaseDetailAttachmentRecovery,
+  verifyEmptyLegacyHtmlAttachments,
   verifyHtmlAttachmentNote,
   verifyNativeAttachmentJourney,
   verifyResizableCasePreview
@@ -686,10 +687,10 @@ describe('mock development end to end', () => {
       const sitemap = (await (await fetch(`${web}/sitemap.xml`)).text()).replace(/>\s+</g, '><')
       for (const item of manifestSample) {
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-10T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-14T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-10T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-14T00:00:00.000Z</lastmod>`
         )
         const detailHtml = await (await fetch(`${web}/open-science/use-cases/${item.name}`)).text()
         expect(detailHtml).toContain(`href="/open-science/use-cases/${item.name}/replay"`)
@@ -826,6 +827,10 @@ describe('mock development end to end', () => {
     }
   }
 
+  test('legacy HTML-only packages have no attachment entry on detail or Replay', async () => {
+    await verifyEmptyLegacyHtmlAttachments(web, api)
+  }, 120000)
+
   test('HTML attachment notes render verified local images and static markup on detail and replay', async () => {
     await verifyHtmlAttachmentNote(web, api)
   }, 120000)
@@ -952,7 +957,7 @@ describe('mock development end to end', () => {
         await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
         const open = page.getByRole('button', { name: 'Attachments', exact: true })
         await open.waitFor()
-        expect(requests).toEqual([])
+        expect(requests).toEqual(mode === 'attachment-archive' ? [] : [`${prefix}attachment.json`])
         await open.click()
         await page.getByRole('heading', { name: '测量数据' }).waitFor()
         const reference = page.getByRole('listitem').filter({ hasText: 'Catalog reference' })
@@ -1072,7 +1077,7 @@ describe('mock development end to end', () => {
     )
 
     scenario(
-      'reopens a pending list and retries a failed index',
+      'waits for the index before showing the entry and retries a failed index',
       'attachment-cdn',
       async ({ page, replayUrl, prefix }) => {
         const indexUrl = `${prefix}attachment.json`
@@ -1088,16 +1093,12 @@ describe('mock development end to end', () => {
         const panel = page.getByRole('region', { name: 'Research package attachments' })
         const open = panel.getByRole('button', { name: 'Attachments', exact: true })
         try {
-          await open.click()
           await browserExpect.poll(() => indexAttempts).toBe(1)
-          await open.click()
-          await browserExpect(open).toHaveAttribute('aria-expanded', 'false')
-          await open.click()
-          await browserExpect(panel.getByRole('status')).toHaveText('Loading attachment list…')
-          expect(indexAttempts).toBe(1)
+          await browserExpect(open).toHaveCount(0)
         } finally {
           releaseIndex.resolve()
         }
+        await open.click()
         await browserExpect(panel.getByRole('alert')).toContainText('Could not load attachments')
         await panel.getByRole('button', { name: 'Retry', exact: true }).click()
         await browserExpect(panel.getByRole('heading', { name: '测量数据' })).toBeVisible()
