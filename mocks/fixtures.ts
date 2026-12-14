@@ -217,6 +217,8 @@ export const leaderboard: OverallLeaderboardItem[] = skills.map((skill, index) =
   stats: skill.stats
 }))
 
+export const blogLastModified = '2026-12-08'
+
 export const blogs: BlogPostDetail[] = Array.from({ length: 24 }, (_, index) => ({
   id: index + 1,
   title:

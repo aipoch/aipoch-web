@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios'
 import { INTERNAL_API_URL } from '@/lib/config'
 import type { API } from '@/service/types'
 import { apiClient } from './index'
+import { fetchSsrJson } from './ssr-json'
 
 // Category type definition.
 export interface Category {
@@ -167,8 +168,7 @@ export const skillsKeys = {
     search?: string
     order_by?: SkillsOrderBy
     order_direction?: SkillsOrderDirection
-  }) =>
-    [...skillsKeys.all, 'list', filters] as const
+  }) => [...skillsKeys.all, 'list', filters] as const
 }
 
 // Fetch categories with React Query.
@@ -205,18 +205,13 @@ export async function fetchSkills(params: FetchSkillsParams): Promise<SkillListR
 
 // Fetch skill details on the server with native fetch so the client-only apiClient does not lose baseURL during SSR.
 export async function fetchSkillDetail(skillPath: string): Promise<SkillDetail> {
-  const res = await fetch(
-    `${INTERNAL_API_URL}/v1/skills/${encodeURIComponent(skillPath)}?count_view=true`,
-    {
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store'
-    }
+  const res = await fetchSsrJson<ApiResponse<SkillDetail>>(
+    `${INTERNAL_API_URL}/v1/skills/${encodeURIComponent(skillPath)}?count_view=true`
   )
   if (!res.ok) {
     throw new Error(`Failed to fetch skill detail: ${res.status}`)
   }
-  const payload = (await res.json()) as ApiResponse<SkillDetail>
-  return payload.data
+  return res.data.data
 }
 
 /**
@@ -236,13 +231,10 @@ export async function fetchSkillsForServer(
     if (params.category_id) searchParams.set('category_id', params.category_id)
     if (params.search) searchParams.set('search', params.search)
 
-    const res = await fetch(`${INTERNAL_API_URL}/v1/skills?${searchParams}`, {
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store'
-    })
-    if (!res.ok) return null
-    const data = (await res.json()) as ApiResponse<SkillListResponse>
-    return data.data
+    const res = await fetchSsrJson<ApiResponse<SkillListResponse>>(
+      `${INTERNAL_API_URL}/v1/skills?${searchParams}`
+    )
+    return res.ok ? res.data.data : null
   } catch {
     return null
   }
@@ -279,7 +271,7 @@ export function useInfiniteSkills(
     },
     initialPageParam: 1,
     staleTime: 1000 * 60 * 5, // 5 minutes - data considered fresh for 5 minutes
-    gcTime: 1000 * 60 * 10 // 10 minutes - keep cache for 10 minutes
+    gcTime: typeof window === 'undefined' ? Infinity : 1000 * 60 * 10
   })
 }
 
@@ -301,7 +293,7 @@ export function useTotalCount() {
     queryKey: totalCountKeys.stats(),
     queryFn: fetchTotalCount,
     staleTime: 1000 * 60 * 5, // 5 minutes
-    gcTime: 1000 * 60 * 10 // 10 minutes
+    gcTime: typeof window === 'undefined' ? Infinity : 1000 * 60 * 10
   })
 }
 
@@ -333,4 +325,3 @@ export async function fetchGithubDownloadUrl(
     return { code: 500, msg: 'Failed to get GitHub download link.', data: null }
   }
 }
-

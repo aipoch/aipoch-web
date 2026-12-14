@@ -11,6 +11,7 @@ export interface BlogPostFrontmatter {
   category: string
   author: string
   date: string
+  lastModified?: string | null
   readTime: string
   /** Article cover image. */
   imagePath?: string
@@ -81,6 +82,7 @@ function mapDetailToBlogPost(detail: BlogPostDetail): BlogPost {
       category: detail.category?.name ?? '',
       author: detail.author,
       date: detail.published_at,
+      lastModified: detail.last_modified,
       readTime: detail.read_time ? `${detail.read_time} min read` : '0 min read',
       imagePath: detail.image_path,
       faqs: detail.faq_schema,
@@ -138,7 +140,7 @@ export function extractVideosFromContent(content: string): Array<{
 export async function getPostsForListPage(
   page = 1,
   pageSize = BLOG_PAGE_SIZE
-): Promise<BlogPostsListData> {
+): Promise<BlogPostsListData | null> {
   return fetchBlogPosts({ page, page_size: pageSize })
 }
 

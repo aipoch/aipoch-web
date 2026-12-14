@@ -14,7 +14,6 @@ import { remarkYoutubeThumbnails } from '@/lib/remark-youtube-thumbnails'
 import { staticAsset } from '@/lib/staticAsset'
 import { extractToc } from '@/lib/toc'
 import { extractYouTubeVideoIds } from '@/lib/youtube-video'
-import { fetchBlogSitemap } from '@/service/blog'
 
 export const revalidate = 0 // Disable caching so each refresh fetches the latest data.
 
@@ -23,8 +22,10 @@ interface BlogPageProps {
 }
 
 const normalizeArticleDate = (value?: string | null): string | null => {
-  const raw = value?.trim()
+  if (typeof value !== 'string') return null
+  const raw = value.trim()
   if (!raw || !/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(raw)) return null
+  if (Number.isNaN(Date.parse(raw))) return null
   const normalized = raw.slice(0, 10)
   const date = new Date(`${normalized}T00:00:00Z`)
   return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== normalized
@@ -152,10 +153,7 @@ export default async function BlogPostPage({ params }: BlogPageProps) {
     url: SITE_DOMAIN
   }
   const articleId = `${baseUrl}#article`
-  const entries = await fetchBlogSitemap({ baseUrl: `${SITE_DOMAIN}/blog` })
-  const contentDate = normalizeArticleDate(
-    entries.find((entry) => entry.url === baseUrl)?.last_modified
-  )
+  const contentDate = normalizeArticleDate(post.frontmatter.lastModified)
   const modifiedDate =
     contentDate && publishedDate && contentDate > publishedDate ? contentDate : null
   const blogPostingSchema = {
@@ -188,7 +186,7 @@ export default async function BlogPostPage({ params }: BlogPageProps) {
     description: schemaDescription,
     ...(publishedDate ? { datePublished: publishedDate } : {}),
     mainEntity: { '@id': articleId },
-    dateModified: blogArticleLastModified(modifiedDate ?? publishedDate ?? undefined, slug),
+    dateModified: blogArticleLastModified(modifiedDate ?? publishedDate ?? undefined),
     primaryImageOfPage: { '@type': 'ImageObject', url: schemaImage },
     speakable: {
       '@type': 'SpeakableSpecification',
