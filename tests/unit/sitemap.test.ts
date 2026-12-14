@@ -218,7 +218,7 @@ describe('sitemap', () => {
     )
     expect((skillsListRoute?.lastModified as Date).toISOString()).toBe('2026-10-20T00:00:00.000Z')
     expect((skillDetailRoute?.lastModified as Date).toISOString()).toBe('2026-10-20T00:00:00.000Z')
-    expect((blogRoute?.lastModified as Date).toISOString()).toBe('2026-11-19T00:00:00.000Z')
+    expect((blogRoute?.lastModified as Date).toISOString()).toBe('2026-12-14T00:00:00.000Z')
     expect(guidesIndexRoute).toBeUndefined()
     expect(guideDetailRoute).toMatchObject({
       url: `${siteDomain}/guides/what-is-a-skill`,
@@ -253,7 +253,7 @@ describe('sitemap', () => {
     const routeDate = (url: string) =>
       (routes.find((route) => route.url === url)?.lastModified as Date)?.toISOString()
 
-    expect(routeDate(`${siteDomain}/blog`)).toBe('2026-11-19T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog`)).toBe('2026-12-14T00:00:00.000Z')
     expect(routeDate(`${siteDomain}/agent-skills/list`)).toBe('2026-10-20T00:00:00.000Z')
     expect(routeDate(`${siteDomain}/blog/existing-post`)).toBe('2026-12-14T00:00:00.000Z')
     expect(routeDate(`${siteDomain}/blog/project-suncatcher-cooling`)).toBe(

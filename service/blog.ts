@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios'
 import { INTERNAL_API_URL } from '@/lib/config'
 import type { API } from '@/service/types'
 import { apiClient } from './index'
+import { fetchSsrJson } from './ssr-json'
 
 const SUCCESS_CODE = 20000
 
@@ -154,10 +155,11 @@ export function useInfiniteBlogPosts(
       }
       return undefined
     },
-    initialPageParam: 1,
+    initialPageParam: initialData?.pageParams[0] ?? 1,
     initialData,
     staleTime: 1000 * 60 * 5,
-    gcTime: 1000 * 60 * 30,
+    // A finite GC timer keeps the server render alive after the response has finished.
+    gcTime: typeof window === 'undefined' ? Infinity : 1000 * 60 * 30,
     refetchOnMount: initialData?.pages.some((page) => page.items.length > 0) ? false : 'always',
     refetchOnWindowFocus: false
   })
@@ -174,13 +176,10 @@ export async function fetchBlogPosts(params?: {
     searchParams.set('page_size', String(params?.page_size ?? BLOG_PAGE_SIZE))
 
     const url = `${INTERNAL_API_URL}/v1/blog/posts${searchParams.toString() ? `?${searchParams}` : ''}`
-    const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store'
-    })
+    const res = await fetchSsrJson<API.GeneralResponse<BlogPostsListData>>(url)
     if (!res.ok) return emptyPostsList(params)
 
-    const json: API.GeneralResponse<BlogPostsListData> = await res.json()
+    const json = res.data
     if (json.code !== SUCCESS_CODE || !json.data) return emptyPostsList(params)
     return json.data.items?.length ? json.data : emptyPostsList(params)
   } catch (error) {
@@ -192,13 +191,12 @@ export async function fetchBlogPosts(params?: {
 /** Fetch a single blog post. */
 export async function fetchBlogPost(slug: string): Promise<BlogPostDetail | null> {
   try {
-    const res = await fetch(`${INTERNAL_API_URL}/v1/blog/posts/${encodeURIComponent(slug)}`, {
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store'
-    })
+    const res = await fetchSsrJson<API.GeneralResponse<BlogPostDetail>>(
+      `${INTERNAL_API_URL}/v1/blog/posts/${encodeURIComponent(slug)}`
+    )
     if (!res.ok) return null
 
-    const json: API.GeneralResponse<BlogPostDetail> = await res.json()
+    const json = res.data
     if (json.code !== SUCCESS_CODE || !json.data) return null
 
     return json.data
@@ -213,18 +211,12 @@ export async function fetchBlogSitemap(params: { baseUrl: string }): Promise<Blo
   try {
     const searchParams = new URLSearchParams()
     searchParams.set('base_url', params.baseUrl)
-    const res = await fetch(`${INTERNAL_API_URL}/v1/blog/sitemap?${searchParams.toString()}`, {
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store'
-    })
-    if (!res.ok) {
-      return []
-    }
-
-    const json = await res.json()
-    const items = Array.isArray(json) ? json : json?.data
-    const result = Array.isArray(items) ? items : []
-    return result
+    const res = await fetchSsrJson<BlogSitemapItem[] | API.GeneralResponse<BlogSitemapItem[]>>(
+      `${INTERNAL_API_URL}/v1/blog/sitemap?${searchParams}`
+    )
+    if (!res.ok) return []
+    const items = Array.isArray(res.data) ? res.data : res.data?.data
+    return Array.isArray(items) ? items : []
   } catch (error) {
     console.error('Error fetching blog sitemap:', error)
     return []

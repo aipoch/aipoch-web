@@ -513,9 +513,9 @@ describe('mock development end to end', () => {
   test('server-renders crawlable blog pagination and normalized canonicals', async () => {
     for (const [path, count, canonicalPage, nextPage] of [
       ['/blog', 10, 1, 2],
-      ['/blog?page=2', 19, 2, 3],
-      ['/blog?page=3', 24, 3, undefined],
-      ['/blog?page=999', 24, 3, undefined],
+      ['/blog?page=2', 10, 2, 3],
+      ['/blog?page=3', 6, 3, undefined],
+      ['/blog?page=999', 6, 3, undefined],
       ['/blog?page=invalid', 10, 1, 2]
     ] as const) {
       const response = await fetch(`${web}${path}`)
@@ -546,14 +546,18 @@ describe('mock development end to end', () => {
         '/blog?page=2'
       )
       await crawler.getByRole('link', { name: 'Show more' }).click()
-      await browserExpect(cards).toHaveCount(19)
+      await browserExpect(cards).toHaveCount(10)
+      await browserExpect(cards.nth(1)).toHaveAttribute('href', '/blog/research-notebook-11')
       await browserExpect(crawler.locator('link[rel="canonical"]')).toHaveAttribute(
         'href',
         'https://aipoch.com/blog?page=2'
       )
       await crawler.getByRole('link', { name: 'Show more' }).click()
-      await browserExpect(cards).toHaveCount(24)
+      await browserExpect(cards).toHaveCount(6)
+      await browserExpect(cards.nth(1)).toHaveAttribute('href', '/blog/research-notebook-20')
       await browserExpect(crawler.getByRole('link', { name: 'Show more' })).toHaveCount(0)
+      await crawler.getByRole('link', { name: 'Previous page' }).click()
+      await browserExpect(cards.nth(1)).toHaveAttribute('href', '/blog/research-notebook-11')
       await crawler.goto(`${web}/open-science/use-cases?page=2`)
       await browserExpect(crawler.locator('link[rel="canonical"]')).toHaveAttribute(
         'href',
@@ -578,9 +582,21 @@ describe('mock development end to end', () => {
         await page.getByRole('button', { name: 'Show less' }).click()
         await browserExpect(articles).toHaveCount(10)
         await page.goto(`${web}/blog?page=2`)
-        await browserExpect(articles).toHaveCount(19)
+        await browserExpect(articles).toHaveCount(10)
         await page.reload()
-        await browserExpect(articles).toHaveCount(19)
+        await browserExpect(articles).toHaveCount(10)
+        await browserExpect(articles.nth(1)).toHaveAttribute('href', '/blog/research-notebook-11')
+        const more = page.getByRole('link', { name: 'Show more' })
+        await browserExpect(more).toHaveAttribute('href', '/blog?page=3')
+        await page.screenshot({
+          path: join(reviewArtifacts, `blog-page-2-${device}.png`),
+          fullPage: true
+        })
+        await more.click()
+        await browserExpect(articles).toHaveCount(15)
+        await browserExpect(articles.last()).toHaveAttribute('href', '/blog/research-notebook-24')
+        await page.getByRole('button', { name: 'Show less' }).click()
+        await browserExpect(articles).toHaveCount(10)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true
         )
@@ -1829,7 +1845,7 @@ describe('mock development end to end', () => {
       ['', '2026-11-03'],
       ['/agent-skills/list', '2026-10-20'],
       ['/agent-skills/literature-review', '2026-10-20'],
-      ['/blog', '2026-11-19'],
+      ['/blog', '2026-12-14'],
       ['/blog/release-notes', '2026-12-14'],
       ['/benchmark/open-science', '2026-11-16'],
       ['/benchmark/medskillaudit', '2026-10-21']

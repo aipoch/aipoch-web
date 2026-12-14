@@ -1,6 +1,6 @@
 import { BlogListClient } from '@/components/blog-list-client'
 import { JsonLd } from '@/components/json-ld'
-import { mapListItemToBlogPost } from '@/lib/blog'
+import { BLOG_LIST_INITIAL_VISIBLE, mapListItemToBlogPost } from '@/lib/blog'
 import { getBlogListPage } from '@/lib/blog-list-pagination'
 import { SITE_DOMAIN } from '@/lib/config'
 import { createPageMetadata } from '@/lib/page-metadata'
@@ -24,24 +24,27 @@ export async function generateMetadata({ searchParams }: PageProps) {
 }
 
 export default async function BlogPage({ searchParams }: PageProps) {
-  const { current, visibleCount, initialData } = await getBlogListPage((await searchParams).page)
-  const posts = initialData.pages
-    .flatMap((page) => page.items.map(mapListItemToBlogPost))
-    .slice(0, visibleCount + 1)
+  const { current, total, featured, gridOffset, initialData } = await getBlogListPage(
+    (await searchParams).page
+  )
+  const items = initialData.pages.flatMap((page) => page.items)
+  const posts = (featured ? [featured, ...items.slice(gridOffset)] : items)
+    .slice(0, BLOG_LIST_INITIAL_VISIBLE + 1)
+    .map(mapListItemToBlogPost)
 
   const ogImage = staticAsset('og-bfe41bdd.webp')
 
   const itemListSchema = {
     '@context': 'https://schema.org',
     '@type': 'ItemList',
-    numberOfItems: initialData.pages[0].total,
+    numberOfItems: total,
     itemListElement: posts.map((post, index) => {
       const schemaTitle = post.frontmatter.seo?.title ?? post.frontmatter.title
       const schemaDescription = post.frontmatter.seo?.description ?? post.frontmatter.description
       const schemaImage = post.frontmatter.imagePath ?? ogImage
       return {
         '@type': 'ListItem',
-        position: index + 1,
+        position: index === 0 ? 1 : (current - 1) * BLOG_LIST_INITIAL_VISIBLE + index + 1,
         item: {
           '@type': 'BlogPosting',
           '@id': `${SITE_DOMAIN}/blog/${post.slug}#article`,
@@ -74,7 +77,13 @@ export default async function BlogPage({ searchParams }: PageProps) {
     <main className="-mt-[var(--nav-h)] min-w-0 flex-1 overflow-x-clip bg-[#f6f6f4] px-4 pb-24 text-[#111] sm:px-6 lg:px-8 lg:pb-32">
       <JsonLd data={[itemListSchema, breadcrumbSchema]} />
       <div className="mx-auto w-full max-w-[1200px]">
-        <BlogListClient key={current} initialPage={current} initialData={initialData} />
+        <BlogListClient
+          key={current}
+          initialPage={current}
+          initialData={initialData}
+          featuredPost={featured}
+          gridOffset={gridOffset}
+        />
       </div>
     </main>
   )

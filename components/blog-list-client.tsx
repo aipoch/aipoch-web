@@ -16,20 +16,26 @@ import {
 } from '@/lib/blog'
 import { staticImage } from '@/lib/staticAsset'
 import { cn } from '@/lib/utils'
-import { type BlogPostsListData, useInfiniteBlogPosts } from '@/service/blog'
+import { type BlogPostListItem, type BlogPostsListData, useInfiniteBlogPosts } from '@/service/blog'
 
 const blogHeroBackground = staticImage('blog-hero-background-ef51ee4b.webp')
 
 interface BlogListClientProps {
   initialPage?: number
-  /** Cumulative pages prefetched on the server in useInfiniteQuery format. */
+  featuredPost?: BlogPostListItem
+  gridOffset: number
   initialData?: { pages: BlogPostsListData[]; pageParams: number[] }
 }
 
-export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientProps) {
+export function BlogListClient({
+  initialData,
+  initialPage = 1,
+  featuredPost,
+  gridOffset
+}: BlogListClientProps) {
   const [visibleCount, setVisibleCount, viewReady] = useNavigationViewState(
     `blog-visible-count:${initialPage}`,
-    BLOG_LIST_INITIAL_VISIBLE * initialPage
+    BLOG_LIST_INITIAL_VISIBLE
   )
   const listHeadingRef = useRef<HTMLHeadingElement>(null)
 
@@ -41,7 +47,7 @@ export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientP
     [data]
   )
 
-  const listPosts = posts.slice(1)
+  const listPosts = posts.slice(gridOffset)
   const visiblePosts = getVisibleBlogListPosts(listPosts, visibleCount)
 
   const allPagesLoaded = !hasNextPage
@@ -58,6 +64,7 @@ export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientP
   useEffect(() => {
     if (
       viewReady &&
+      !isError &&
       shouldFetchMoreBlogListPages({
         visibleCount,
         loadedListCount: listPosts.length,
@@ -66,7 +73,15 @@ export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientP
       })
     )
       void fetchNextPage()
-  }, [viewReady, visibleCount, listPosts.length, hasNextPage, isFetchingNextPage, fetchNextPage])
+  }, [
+    viewReady,
+    isError,
+    visibleCount,
+    listPosts.length,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage
+  ])
 
   const handleLoadControl = async () => {
     if (canCollapse) {
@@ -88,7 +103,7 @@ export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientP
     setVisibleCount(nextVisible)
   }
 
-  const featured = posts[0]
+  const featured = featuredPost ? mapListItemToBlogPost(featuredPost) : posts[0]
 
   return (
     <div
@@ -139,6 +154,16 @@ export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientP
           </p>
         </div>
 
+        {initialPage > 1 && (
+          <Link
+            href={initialPage === 2 ? '/blog' : `/blog?page=${initialPage - 1}`}
+            prefetch={false}
+            className="mb-6 inline-block text-sm text-[#61615c] underline underline-offset-4"
+          >
+            Previous page
+          </Link>
+        )}
+
         {isError && (
           <div className="mb-8 rounded border border-[#e5e7eb] bg-white px-4 py-3 text-sm text-[#6b6b66]">
             <p className="mb-2 text-[#111]">Unable to load blog posts.</p>
@@ -180,7 +205,7 @@ export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientP
               </button>
             ) : (
               <Link
-                href={`/blog?page=${Math.floor(visibleCount / BLOG_LIST_INITIAL_VISIBLE) + 1}`}
+                href={`/blog?page=${initialPage + Math.floor(visibleCount / BLOG_LIST_INITIAL_VISIBLE)}`}
                 prefetch={false}
                 aria-disabled={isFetchingNextPage || undefined}
                 onClick={(event) => {
@@ -197,7 +222,7 @@ export function BlogListClient({ initialData, initialPage = 1 }: BlogListClientP
           </div>
         )}
 
-        {posts.length === 0 && !isLoading && !isError && (
+        {!featured && posts.length === 0 && !isLoading && !isError && (
           <p className="py-12 text-center text-[#6b6b66]">No blog posts yet.</p>
         )}
       </section>
