@@ -1805,6 +1805,10 @@ describe('mock development end to end', () => {
       expect(response.status).toBe(200)
       const html = await response.text()
       expect(html).toContain(content)
+      if (path === '/blog/release-notes') {
+        expect(html).toContain('dateTime="2026-12-08"')
+        expect(html).toContain('"dateModified":"2026-12-08"')
+      }
       if (path === '/agent-skills/literature-review') {
         const schemas = [
           ...html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/g)
@@ -1822,11 +1826,11 @@ describe('mock development end to end', () => {
     const sitemap = await (await fetch(`${web}/sitemap.xml`)).text()
     expect(sitemap).toContain('/agent-skills/literature-review</loc>')
     for (const [path, date] of [
-      ['', '2026-10-27'],
+      ['', '2026-11-03'],
       ['/agent-skills/list', '2026-10-20'],
       ['/agent-skills/literature-review', '2026-10-20'],
       ['/blog', '2026-11-19'],
-      ['/blog/release-notes', '2026-11-13'],
+      ['/blog/release-notes', '2026-12-14'],
       ['/benchmark/open-science', '2026-11-16'],
       ['/benchmark/medskillaudit', '2026-10-21']
     ]) {
@@ -1835,7 +1839,7 @@ describe('mock development end to end', () => {
       )
     }
     expect(sitemap).toContain(
-      '<loc>https://aipoch.com/open-science/download</loc>\n<lastmod>2026-10-21T00:00:00.000Z</lastmod>'
+      '<loc>https://aipoch.com/open-science/download</loc>\n<lastmod>2026-11-25T00:00:00.000Z</lastmod>'
     )
     expect(sitemap).not.toContain('<loc>https://aipoch.com/medskillaudit</loc>')
     expect(sitemap).not.toContain('/leaderboard')
@@ -2346,13 +2350,15 @@ describe('mock development end to end', () => {
       await toc.waitFor()
       const header = page.locator('article header')
       expect(await header.innerText()).toContain('MIN READ')
-      await browserExpect(header.locator('time')).toHaveText('Sep 1, 2026')
-      const metadata = header.locator('time').locator('../..')
-      expect(await metadata.innerText()).toMatch(/Sep 1, 2026[\s\S]+3 MIN READ/)
+      await browserExpect(header.locator('time')).toHaveText(['Dec 8, 2026', 'Sep 1, 2026'])
+      const metadata = header.locator('time[datetime="2026-09-01"]').locator('../..')
+      expect(await metadata.innerText()).toMatch(
+        /Updated Dec 8, 2026\s+Published\s+Sep 1, 2026[\s\S]+3 MIN READ/
+      )
       const contentGap = await page
         .locator('.blog-article-body .markdown-body > :first-child')
         .evaluate((element) => {
-          const time = document.querySelector('article header time')
+          const time = document.querySelector('article header time[datetime="2026-09-01"]')
           if (!time) throw new Error('Publication date missing')
           return element.getBoundingClientRect().top - time.getBoundingClientRect().bottom
         })

@@ -1,9 +1,9 @@
 import { HttpResponse, http } from 'msw'
 import { homepageOpenScienceConfigFixture } from '../../tests/e2e/homepage-e2e-fixtures'
 import {
+  blogLastModified,
   blogs,
   commentFor,
-  fixtureDate,
   githubRepositories,
   mockManifest,
   posts,
@@ -43,11 +43,12 @@ export const contentHandlers = (origin: string) => [
     `${origin}/api/v1/blog/sitemap`,
     withRequest(({ request }) => {
       const base = (query(request).get('base_url') || `${origin}/blog`).replace(/\/$/, '')
-      return json(
+      return HttpResponse.json(
         blogs.map((blog) => ({
           url: `${base}/${blog.slug}`,
-          last_modified: fixtureDate,
-          change_frequency: 'weekly'
+          last_modified: blogLastModified,
+          change_frequency: 'weekly',
+          priority: 0.8
         }))
       )
     })
@@ -56,7 +57,7 @@ export const contentHandlers = (origin: string) => [
     `${origin}/api/v1/blog/posts/:slug`,
     withRequest(({ params }) => {
       const blog = blogs.find((item) => item.slug === params.slug)
-      return blog ? json(blog) : missing()
+      return blog ? json({ ...blog, last_modified: blogLastModified }) : missing()
     })
   ),
   http.get(

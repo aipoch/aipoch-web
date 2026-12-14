@@ -180,10 +180,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const blogRoutes: MetadataRoute.Sitemap = blogSitemap.map((item) =>
     withReliableLastModified({
       url: item.url,
-      lastModified: blogArticleLastModified(
-        item.last_modified,
-        item.url.split('/').filter(Boolean).at(-1)
-      ),
+      lastModified: blogArticleLastModified(item.last_modified),
       changeFrequency: (item.change_frequency as 'weekly' | 'monthly') || 'monthly',
       priority: item.priority ?? 0.7
     })

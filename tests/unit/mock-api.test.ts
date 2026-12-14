@@ -119,6 +119,17 @@ describe('local mock API contracts', () => {
       (await data('/api/v1/compare/literature-review-vs-clinical-trials')).left_skill.skill_name
     ).toBe('literature-review')
   })
+  test('uses the same edit date for blog details and the sitemap', async () => {
+    const post = await data('/api/v1/blog/posts/release-notes')
+    const sitemap = await request('/api/v1/blog/sitemap?base_url=https://aipoch.com/blog')
+    expect(post.last_modified).toBe('2026-12-08')
+    expect(await sitemap.json()).toContainEqual(
+      expect.objectContaining({
+        url: 'https://aipoch.com/blog/release-notes',
+        last_modified: post.last_modified
+      })
+    )
+  })
   test('paginates blog and community and resolves comments', async () => {
     expect((await data('/api/v1/blog/posts?page=2&page_size=2')).items).toHaveLength(2)
     const posts = await data('/api/v1/posts?page_size=2')

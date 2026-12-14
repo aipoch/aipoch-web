@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 const getPostMock = mock()
 
-mock.module('@/service/blog', () => ({ fetchBlogSitemap: async () => [] }))
+const fetchBlogSitemap = mock(async () => [])
+mock.module('@/service/blog', () => ({ fetchBlogSitemap }))
 
 mock.module('@/lib/blog', () => ({
   extractVideosFromContent: () => [],
@@ -26,7 +27,7 @@ mock.module('@/components/markdown/toc', () => ({
 const FIGMA_CARD_HOVER_SHADOW =
   'hover:shadow-[0_0_0_1px_rgba(23,23,23,0.08),0_14px_40px_rgba(23,23,23,0.14)]'
 
-const createPost = () => ({
+const createPost = (lastModified?: string | null) => ({
   slug: 'current-post',
   frontmatter: {
     title: 'Current Post',
@@ -34,6 +35,7 @@ const createPost = () => ({
     category: 'Research',
     author: 'AIPOCH',
     date: '2026-05-12',
+    lastModified,
     readTime: '5 min read',
     seo: {
       title: 'Current Post',
@@ -45,8 +47,8 @@ const createPost = () => ({
   nextPost: { slug: 'next-post', title: 'Next Article Title' }
 })
 
-const renderBlogDetail = async () => {
-  getPostMock.mockResolvedValue(createPost())
+const renderBlogDetail = async (post = createPost()) => {
+  getPostMock.mockResolvedValue(post)
   const { default: BlogPostPage } = await import('../../app/(commonLayout)/blog/[slug]/page')
   const page = await BlogPostPage({
     params: Promise.resolve({ slug: 'current-post' })
@@ -102,23 +104,51 @@ describe('blog detail navigation', () => {
   })
 })
 
+const articleSchemas = (html: string) =>
+  [...html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/g)].flatMap(
+    (match) => JSON.parse(match[1])
+  )
+
 describe('blog detail publication metadata', () => {
+  test('uses the detail edit date without reading the sitemap', async () => {
+    fetchBlogSitemap.mockClear()
+    const html = await renderBlogDetail(createPost('2026-12-08'))
+    expect(fetchBlogSitemap).not.toHaveBeenCalled()
+    expect(html).toContain('Updated <time dateTime="2026-12-08">Dec 8, 2026</time>')
+    expect(articleSchemas(html).find((schema) => schema['@type'] === 'BlogPosting')).toMatchObject({
+      datePublished: '2026-05-12',
+      dateModified: '2026-12-08'
+    })
+  })
+
+  for (const date of [
+    undefined,
+    null,
+    '2026-05-12',
+    '2026-05-11',
+    '2026-06-31',
+    '2026-07-01Tbad',
+    'bad'
+  ]) {
+    test(`omits invalid or non-later edit dates without a sitemap fallback: ${date}`, async () => {
+      fetchBlogSitemap.mockClear()
+      const html = await renderBlogDetail(createPost(date))
+      expect(fetchBlogSitemap).not.toHaveBeenCalled()
+      expect(html).not.toContain('Updated')
+      expect(html).toContain('<time dateTime="2026-05-12">May 12, 2026</time>')
+      const article = articleSchemas(html).find((schema) => schema['@type'] === 'BlogPosting')
+      expect(article.dateModified).toBeUndefined()
+    })
+  }
+
   for (const date of ['2026-05-12', '', '2026-02-30', 'not-a-date']) {
     test(`keeps validated publication dates separate from the template date: ${date}`, async () => {
       const post = createPost()
       post.frontmatter.date = date
-      getPostMock.mockResolvedValue(post)
-      const { default: BlogPostPage } = await import('../../app/(commonLayout)/blog/[slug]/page')
-      const html = renderToStaticMarkup(
-        await BlogPostPage({
-          params: Promise.resolve({ slug: 'current-post' })
-        })
-      )
-      const schemas = [
-        ...html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/g)
-      ].flatMap((match) => JSON.parse(match[1]))
+      const html = await renderBlogDetail(post)
+      const schemas = articleSchemas(html)
       const webpage = schemas.find((schema) => schema['@type'] === 'WebPage')
-      expect(webpage.dateModified).toBe('2026-11-13T00:00:00.000Z')
+      expect(webpage.dateModified).toBe('2026-12-14T00:00:00.000Z')
       for (const schema of schemas.filter((schema) =>
         ['WebPage', 'Article', 'BlogPosting'].includes(schema['@type'])
       )) {

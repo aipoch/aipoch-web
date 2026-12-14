@@ -56,6 +56,7 @@ export interface BlogPostListItem {
 
 /** Detail response, including content. */
 export interface BlogPostDetail extends BlogPostListItem {
+  last_modified?: string | null
   content: string
   previous_post?: { title: string; slug: string } | null
   next_post?: { title: string; slug: string } | null

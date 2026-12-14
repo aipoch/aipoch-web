@@ -50,14 +50,13 @@ mock.module('@/lib/config', () => ({
   SUPPORT_EMAIL: 'support@aipoch.com'
 }))
 
-mock.module('@/service/blog', () => ({
-  fetchBlogSitemap: async () => [
-    { url: `${siteDomain}/blog/existing-post`, last_modified: '2026-08-12' },
-    { url: `${siteDomain}/blog/project-suncatcher-cooling`, last_modified: '2026-08-12' },
-    { url: `${siteDomain}/blog/ai-pubmed-search`, last_modified: '2026-11-26T08:00:00Z' },
-    { url: `${siteDomain}/blog/newer-post`, last_modified: '2026-11-14T08:00:00Z' }
-  ]
-}))
+const fetchBlogSitemap = mock(async () => [
+  { url: `${siteDomain}/blog/existing-post`, last_modified: '2026-08-12' },
+  { url: `${siteDomain}/blog/project-suncatcher-cooling`, last_modified: '2026-08-12' },
+  { url: `${siteDomain}/blog/ai-pubmed-search`, last_modified: '2026-11-26T08:00:00Z' },
+  { url: `${siteDomain}/blog/newer-post`, last_modified: '2026-12-15T08:00:00Z' }
+])
+mock.module('@/service/blog', () => ({ fetchBlogSitemap }))
 
 mock.module('@/service/open-science-download', () => ({
   fetchOpenScienceDownloadManifest: async () => ({
@@ -248,18 +247,20 @@ describe('sitemap', () => {
 
   test('updates shared-layout pages while preserving newer content and Wiki dates', async () => {
     const { default: sitemap } = await import('../../app/sitemap')
+    fetchBlogSitemap.mockClear()
     const routes = await sitemap()
+    expect(fetchBlogSitemap).toHaveBeenCalledTimes(1)
     const routeDate = (url: string) =>
       (routes.find((route) => route.url === url)?.lastModified as Date)?.toISOString()
 
     expect(routeDate(`${siteDomain}/blog`)).toBe('2026-11-19T00:00:00.000Z')
     expect(routeDate(`${siteDomain}/agent-skills/list`)).toBe('2026-10-20T00:00:00.000Z')
-    expect(routeDate(`${siteDomain}/blog/existing-post`)).toBe('2026-11-13T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog/existing-post`)).toBe('2026-12-14T00:00:00.000Z')
     expect(routeDate(`${siteDomain}/blog/project-suncatcher-cooling`)).toBe(
-      '2026-11-25T00:00:00.000Z'
+      '2026-12-14T00:00:00.000Z'
     )
-    expect(routeDate(`${siteDomain}/blog/ai-pubmed-search`)).toBe('2026-11-26T08:00:00.000Z')
-    expect(routeDate(`${siteDomain}/blog/newer-post`)).toBe('2026-11-14T08:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog/ai-pubmed-search`)).toBe('2026-12-14T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog/newer-post`)).toBe('2026-12-15T08:00:00.000Z')
     expect(routeDate(`${siteDomain}/docs/getting-started`)).toBe('2026-08-17T08:30:00.000Z')
     for (const route of routes.filter((route) => !route.url.startsWith(`${siteDomain}/docs/`))) {
       expect(new Date(route.lastModified as Date).getTime()).toBeGreaterThanOrEqual(
