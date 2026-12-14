@@ -1,4 +1,4 @@
-import { BlogListClient } from '@/components/blog-list-client'
+import { BlogListClient, BlogListUnavailable } from '@/components/blog-list-client'
 import { JsonLd } from '@/components/json-ld'
 import { BLOG_LIST_INITIAL_VISIBLE, mapListItemToBlogPost } from '@/lib/blog'
 import { getBlogListPage } from '@/lib/blog-list-pagination'
@@ -27,6 +27,7 @@ export default async function BlogPage({ searchParams }: PageProps) {
   const { current, total, featured, gridOffset, initialData } = await getBlogListPage(
     (await searchParams).page
   )
+  if (!initialData) return <BlogListUnavailable page={current} />
   const items = initialData.pages.flatMap((page) => page.items)
   const posts = (featured ? [featured, ...items.slice(gridOffset)] : items)
     .slice(0, BLOG_LIST_INITIAL_VISIBLE + 1)
@@ -80,6 +81,7 @@ export default async function BlogPage({ searchParams }: PageProps) {
         <BlogListClient
           key={current}
           initialPage={current}
+          total={total}
           initialData={initialData}
           featuredPost={featured}
           gridOffset={gridOffset}

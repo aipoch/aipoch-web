@@ -2,6 +2,7 @@
 
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { BlogCard } from '@/components/blog-card'
@@ -20,8 +21,28 @@ import { type BlogPostListItem, type BlogPostsListData, useInfiniteBlogPosts } f
 
 const blogHeroBackground = staticImage('blog-hero-background-ef51ee4b.webp')
 
+export function BlogListUnavailable({ page }: { page: number }) {
+  const router = useRouter()
+  const retried = useRef(false)
+  useEffect(() => {
+    if (retried.current) return
+    retried.current = true
+    router.refresh()
+  }, [router])
+
+  return (
+    <main className="flex-1 px-4 py-24 text-center">
+      <p>Unable to load blog posts.</p>
+      <a className="underline" href={page === 1 ? '/blog' : `/blog?page=${page}`}>
+        Retry
+      </a>
+    </main>
+  )
+}
+
 interface BlogListClientProps {
-  initialPage?: number
+  initialPage: number
+  total: number
   featuredPost?: BlogPostListItem
   gridOffset: number
   initialData?: { pages: BlogPostsListData[]; pageParams: number[] }
@@ -29,12 +50,13 @@ interface BlogListClientProps {
 
 export function BlogListClient({
   initialData,
-  initialPage = 1,
+  initialPage,
+  total,
   featuredPost,
   gridOffset
 }: BlogListClientProps) {
   const [visibleCount, setVisibleCount, viewReady] = useNavigationViewState(
-    `blog-visible-count:${initialPage}`,
+    initialPage === 1 ? 'blog-visible-count:1' : `blog-window-visible-count:${initialPage}`,
     BLOG_LIST_INITIAL_VISIBLE
   )
   const listHeadingRef = useRef<HTMLHeadingElement>(null)
@@ -55,10 +77,9 @@ export function BlogListClient({
   const canCollapse =
     allPagesLoaded && isShowingAllLoaded && listPosts.length > BLOG_LIST_INITIAL_VISIBLE
 
-  const showLoadControl =
-    listPosts.length > BLOG_LIST_INITIAL_VISIBLE ||
-    Boolean(hasNextPage) ||
-    visibleCount > BLOG_LIST_INITIAL_VISIBLE
+  // API batches and public pages have different boundaries, especially during retries.
+  const lastVisiblePosition = 1 + (initialPage - 1) * BLOG_LIST_INITIAL_VISIBLE + visibleCount
+  const showLoadControl = canCollapse || lastVisiblePosition < total
 
   // Refill expanded rows after a full-document Back navigation loses the query cache.
   useEffect(() => {

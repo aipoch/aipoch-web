@@ -80,19 +80,6 @@ export interface BlogSitemapItem {
   priority?: number
 }
 
-/** Empty list response when the API has no data. */
-function emptyPostsList(params?: { page?: number; page_size?: number }): BlogPostsListData {
-  const page = params?.page ?? 1
-  const pageSize = params?.page_size ?? BLOG_PAGE_SIZE
-  return {
-    items: [],
-    total: 0,
-    page,
-    page_size: pageSize,
-    total_pages: 1
-  }
-}
-
 /** Fetch a blog list on the client. */
 export async function fetchBlogPostsClient(params: {
   page: number
@@ -169,7 +156,7 @@ export function useInfiniteBlogPosts(
 export async function fetchBlogPosts(params?: {
   page?: number
   page_size?: number
-}): Promise<BlogPostsListData> {
+}): Promise<BlogPostsListData | null> {
   try {
     const searchParams = new URLSearchParams()
     if (params?.page) searchParams.set('page', String(params.page))
@@ -177,14 +164,14 @@ export async function fetchBlogPosts(params?: {
 
     const url = `${INTERNAL_API_URL}/v1/blog/posts${searchParams.toString() ? `?${searchParams}` : ''}`
     const res = await fetchSsrJson<API.GeneralResponse<BlogPostsListData>>(url)
-    if (!res.ok) return emptyPostsList(params)
+    if (!res.ok) return null
 
     const json = res.data
-    if (json.code !== SUCCESS_CODE || !json.data) return emptyPostsList(params)
-    return json.data.items?.length ? json.data : emptyPostsList(params)
+    if (json.code !== SUCCESS_CODE || !json.data) return null
+    return Array.isArray(json.data.items) ? json.data : null
   } catch (error) {
     console.error('Error fetching blog posts:', error)
-    return emptyPostsList(params)
+    return null
   }
 }
 

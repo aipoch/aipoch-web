@@ -140,7 +140,7 @@ export function extractVideosFromContent(content: string): Array<{
 export async function getPostsForListPage(
   page = 1,
   pageSize = BLOG_PAGE_SIZE
-): Promise<BlogPostsListData> {
+): Promise<BlogPostsListData | null> {
   return fetchBlogPosts({ page, page_size: pageSize })
 }
 

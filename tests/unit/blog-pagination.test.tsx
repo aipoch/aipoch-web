@@ -20,6 +20,7 @@ let total = 32
 let failedBatch: number | undefined
 const calls: number[] = []
 const originalFetch = globalThis.fetch
+mock.module('next/navigation', () => ({ useRouter: () => ({ refresh: mock() }) }))
 // Exercise the real server pagination and client SSR query, with a deterministic API response.
 globalThis.fetch = mock(async (input: RequestInfo | URL) => {
   const url = new URL(String(input), 'https://example.com')
@@ -131,15 +132,51 @@ describe('crawlable blog pagination', () => {
     expect(calls).toEqual([1, 18])
   })
 
+  test('keeps the requested page for retry when the total is unknown', async () => {
+    total = 24
+    failedBatch = 1
+    try {
+      calls.length = 0
+      const html = await render('3')
+      expect(calls).toEqual([1])
+      expect(html).toContain('Unable to load blog posts')
+      expect(html).toContain('href="/blog?page=3"')
+      expect(html).not.toContain('No blog posts yet')
+      expect(html).not.toContain('ItemList')
+      const metadata = await generateMetadata({ searchParams: Promise.resolve({ page: '3' }) })
+      expect(metadata.alternates?.canonical).toBe('https://aipoch.com/blog?page=3')
+    } finally {
+      failedBatch = undefined
+    }
+    const recovered = await render('3')
+    expect(recovered).toContain('href="/blog/article-20"')
+    expect(recovered).not.toContain('href="/blog/article-2"')
+  })
+
+  test('uses the total for navigation when either grid batch fails', async () => {
+    try {
+      for (failedBatch of [2, 3]) {
+        total = 24
+        const last = await render('3')
+        expect(last).not.toContain('Show more')
+        expect(last).toContain('href="/blog?page=2"')
+        total = 32
+        expect(await render('3')).toContain('href="/blog?page=4"')
+      }
+    } finally {
+      failedBatch = undefined
+    }
+  })
+
   test('does not shift later articles into a missing batch or skip it on retry', async () => {
     total = 32
     try {
       failedBatch = 2
       const { initialData } = await getBlogListPage('3')
-      expect(initialData.pageParams).toEqual([2])
-      expect(initialData.pages[0].items).toHaveLength(0)
+      expect(initialData?.pageParams).toEqual([2])
+      expect(initialData?.pages[0].items).toHaveLength(0)
       failedBatch = 3
-      expect((await getBlogListPage('3')).initialData.pageParams).toEqual([2])
+      expect((await getBlogListPage('3')).initialData?.pageParams).toEqual([2])
     } finally {
       failedBatch = undefined
     }
@@ -159,6 +196,8 @@ describe('crawlable blog pagination', () => {
     for (const count of [0, 1, 10, 19]) {
       total = count
       const html = await render('999')
+      expect(html).not.toContain('Retry')
+      if (count === 0) expect(html).toContain('No blog posts yet')
       expect(html).not.toContain('Show more')
       expect((html.match(/href="\/blog\/article-/g) ?? []).length).toBe(Math.min(10, count))
     }

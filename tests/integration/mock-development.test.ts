@@ -583,7 +583,20 @@ describe('mock development end to end', () => {
         await browserExpect(articles).toHaveCount(10)
         await page.goto(`${web}/blog?page=2`)
         await browserExpect(articles).toHaveCount(10)
+        // A tab opened before windowed pagination saved the cumulative row count.
+        await page.evaluate(() => {
+          history.replaceState(
+            {
+              ...history.state,
+              __aipochNavigation: { id: 'legacy-blog', views: { 'blog-visible-count:2': 18 } }
+            },
+            ''
+          )
+        })
         await page.reload()
+        await browserExpect(
+          page.locator('main [data-scroll-restoration-pending="false"]')
+        ).toHaveCount(1)
         await browserExpect(articles).toHaveCount(10)
         await browserExpect(articles.nth(1)).toHaveAttribute('href', '/blog/research-notebook-11')
         const more = page.getByRole('link', { name: 'Show more' })

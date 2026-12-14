@@ -39,7 +39,7 @@ test('failed public reads release the body and preserve endpoint error handling'
   ) as unknown as typeof fetch
 
   expect(await fetchBlogPost('missing')).toBeNull()
-  expect((await fetchBlogPosts()).items).toEqual([])
+  expect(await fetchBlogPosts()).toBeNull()
   expect(await fetchBlogSitemap({ baseUrl: 'https://aipoch.com/blog' })).toEqual([])
   await expect(fetchSkillDetail('missing')).rejects.toThrow('Failed to fetch skill detail: 503')
   expect(await fetchSkillsForServer()).toBeNull()
