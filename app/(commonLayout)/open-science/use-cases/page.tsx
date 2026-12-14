@@ -17,7 +17,7 @@ const surfaceClass = 'bg-[#f7f7f5]'
 
 const pageTitle = 'Open-Science Use Cases | AIPOCH'
 const pageDescription =
-  'Explore selected .science research packages and see how research questions become inspectable outputs through connected workflows of data, code, evidence, and conversation.'
+  'Explore AIPOCH Open-Science use cases and see how a .science research handoff package can share selected records and evidence behind a result.'
 const galleryUrl = `${SITE_DOMAIN}/open-science/use-cases`
 const gallerySchema = {
   '@context': 'https://schema.org',
@@ -103,11 +103,11 @@ export default async function OpenScienceUseCasesPage({ searchParams }: PageProp
           </h1>
           <p className="mt-5 text-[15px] leading-[1.65] text-[#73746e] sm:text-[16px]">
             <span className="block">
-              Explore selected .science research packages and see how research questions become
-              inspectable outputs
+              Explore the research questions, methods, and results behind each case.
             </span>
             <span className="block">
-              through connected workflows of data, code, evidence, and conversation.
+              A .science file is a research handoff package that can include selected conversation
+              branches, file versions, notebook records, and verification evidence.
             </span>
           </p>
         </div>
