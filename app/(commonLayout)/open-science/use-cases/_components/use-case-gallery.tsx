@@ -5,12 +5,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { VideoPlayIndicator } from '@/components/youtube/video-play-indicator'
 import { useNavigationViewState } from '@/hooks/use-navigation-view-state'
 import type { UseCaseIndexEntry } from '@/lib/use-case-types'
-
 import { USE_CASE_BATCH_SIZE } from './use-case-gallery-data'
 import { UseCaseVideoPlayer } from './use-case-video'
+import { useLabMedia } from './use-lab-media'
 
 type GalleryEntry = Pick<UseCaseIndexEntry, 'slug' | 'title' | 'preview' | 'video'> & {
-  labPreview?: { url?: string; recording: string }
+  labRecording?: string
   href: string
   opensInNewTab: boolean
 }
@@ -44,7 +44,7 @@ const CoverPlaceholder = ({ loading }: { loading: boolean }) => (
   </div>
 )
 
-function LabVideoPreview({ url, recording }: NonNullable<GalleryEntry['labPreview']>) {
+function LabVideoPreview({ url, recording }: { url?: string; recording: string }) {
   const [source, setSource] = useState(url ?? recording)
   const [state, setState] = useState<'loading' | 'playing' | 'failed'>('loading')
   useEffect(() => {
@@ -90,7 +90,10 @@ const GalleryCard = ({
   imageSize?: ImageSize
   onImageLoad: (image: HTMLImageElement) => void
 }) => {
-  const [active, setActive] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const active = hovered || focused
+  const labMedia = useLabMedia(active ? useCase.slug : undefined, useCase.labRecording)
   const cardRef = useRef<HTMLAnchorElement>(null)
   const imageRef = useRef<HTMLImageElement>(null)
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'error'>(
@@ -99,7 +102,8 @@ const GalleryCard = ({
 
   useEffect(() => {
     // The pointer or keyboard focus may already be on the server-rendered card.
-    if (cardRef.current?.matches(':hover, :focus-visible')) setActive(true)
+    setHovered(Boolean(cardRef.current?.matches(':hover')))
+    setFocused(Boolean(cardRef.current?.matches(':focus-visible')))
   }, [])
 
   useEffect(() => {
@@ -117,10 +121,10 @@ const GalleryCard = ({
   return (
     <Link
       ref={cardRef}
-      onMouseEnter={() => setActive(true)}
-      onMouseLeave={() => setActive(false)}
-      onFocus={() => setActive(true)}
-      onBlur={() => setActive(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={(event) => setFocused(event.currentTarget.matches(':focus-visible'))}
+      onBlur={() => setFocused(false)}
       href={useCase.href}
       prefetch={useCase.opensInNewTab ? false : undefined}
       target={useCase.opensInNewTab ? '_blank' : undefined}
@@ -151,13 +155,19 @@ const GalleryCard = ({
           />
         ) : null}
         {imageState !== 'loaded' ? <CoverPlaceholder loading={imageState === 'loading'} /> : null}
-        {useCase.labPreview || useCase.video ? (
+        {(useCase.labRecording || useCase.video) && !labMedia?.outdated ? (
           <>
             {!active && <VideoPlayIndicator />}
             {active ? (
               <>
-                {useCase.labPreview ? (
-                  <LabVideoPreview {...useCase.labPreview} />
+                {useCase.labRecording && labMedia === undefined ? (
+                  <VideoPlayIndicator loading ringWidth={3} />
+                ) : useCase.labRecording ? (
+                  <LabVideoPreview
+                    key={labMedia?.previewUrl ?? useCase.labRecording}
+                    url={labMedia?.previewUrl}
+                    recording={useCase.labRecording}
+                  />
                 ) : useCase.video ? (
                   <UseCaseVideoPlayer key={useCase.video.id} video={useCase.video} preview />
                 ) : null}

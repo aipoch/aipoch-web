@@ -29,9 +29,14 @@ export const useCaseManifestHandlers = (origin: string) => {
   const attachmentSample = (mode: string) =>
     mode === 'attachment-references-archive' ? referenceOnlySample() : scienceAttachmentSample(1)
   let changedAttachment = false
+  let labRevision: string | undefined
   const entries = () =>
     mode === 'labs' || mode === 'standalone-labs'
-      ? guidedLabFixtures
+      ? guidedLabFixtures.map((item) =>
+          labRevision && item.experience
+            ? { ...item, experience: { ...item.experience, revision: labRevision } }
+            : item
+        )
       : mode.startsWith('attachment-')
         ? [attachmentCase]
         : useCaseManifest
@@ -47,6 +52,15 @@ export const useCaseManifestHandlers = (origin: string) => {
   let replayChunkDelayMs = 0
   let recordsChunkDelayMs = 0
   let recordsMode = 'normal'
+  let labDescriptorDelaySlug: string | undefined
+  let labDescriptorDelayMs = 0
+  let labDescriptorMode = 'normal'
+  let labDescriptorRequests = 0
+  let labHeadDelayMs = 0
+  let labHeadMode = 'normal'
+  let labHeadRequests = 0
+  const labEntryHeaders = (): HeadersInit =>
+    mode === 'standalone-labs' ? { 'X-Frame-Options': 'SAMEORIGIN' } : {}
   return [
     http.get(`${origin}/use-case-manifest/manifest.json`, async ({ request }) => {
       requests += 1
@@ -100,7 +114,9 @@ export const useCaseManifestHandlers = (origin: string) => {
         notModified,
         lastValidator,
         packageRequests,
-        discoveryMode
+        discoveryMode,
+        labDescriptorRequests,
+        labHeadRequests
       })
     ),
     http.put(`${origin}/__mock/use-case-manifest`, async ({ request }) => {
@@ -114,6 +130,12 @@ export const useCaseManifestHandlers = (origin: string) => {
         replayChunkDelayMs?: number
         recordsChunkDelayMs?: number
         recordsMode?: string
+        labDescriptorDelaySlug?: string
+        labDescriptorDelayMs?: number
+        labDescriptorMode?: string
+        labHeadDelayMs?: number
+        labRevision?: string
+        labHeadMode?: string
       }
       if (
         (update.discoveryMode !== undefined &&
@@ -153,6 +175,13 @@ export const useCaseManifestHandlers = (origin: string) => {
             update.recordsChunkDelayMs > 5000)) ||
         (update.recordsMode !== undefined &&
           !['normal', 'error', 'missing'].includes(update.recordsMode)) ||
+        (update.labDescriptorMode !== undefined &&
+          !['normal', 'error', 'missing'].includes(update.labDescriptorMode)) ||
+        (update.labRevision !== undefined && !/^[0-9a-f]{40}$/.test(update.labRevision)) ||
+        (update.labHeadMode !== undefined && !['normal', 'error'].includes(update.labHeadMode)) ||
+        [update.labDescriptorDelayMs, update.labHeadDelayMs].some(
+          (delay) => delay !== undefined && (!Number.isInteger(delay) || delay < 0 || delay > 60000)
+        ) ||
         (update.delayMs !== undefined &&
           (!Number.isInteger(update.delayMs) || update.delayMs < 0 || update.delayMs > 5000))
       )
@@ -167,17 +196,32 @@ export const useCaseManifestHandlers = (origin: string) => {
       replayChunkDelayMs = update.replayChunkDelayMs ?? 0
       recordsChunkDelayMs = update.recordsChunkDelayMs ?? 0
       recordsMode = update.recordsMode ?? 'normal'
+      labDescriptorDelaySlug = update.labDescriptorDelaySlug
+      labDescriptorDelayMs = update.labDescriptorDelayMs ?? 0
+      labDescriptorMode = update.labDescriptorMode ?? 'normal'
+      labDescriptorRequests = 0
+      labHeadDelayMs = update.labHeadDelayMs ?? 0
+      labRevision = update.labRevision
+      labHeadMode = update.labHeadMode ?? 'normal'
+      labHeadRequests = 0
       revision += 1
       return HttpResponse.json({ revision })
     }),
-    http.head(`${origin}/use-case-manifest/:slug/experience/:revision/index.html`, ({ params }) => {
-      const item = entries().find((item) => item.name === params.slug)
-      if (!item?.experience || item.experience.revision !== params.revision)
-        return new HttpResponse(null, { status: 404 })
-      return new HttpResponse(null, {
-        headers: mode === 'standalone-labs' ? { 'X-Frame-Options': 'SAMEORIGIN' } : {}
-      })
-    }),
+    http.head(
+      `${origin}/use-case-manifest/:slug/experience/:revision/index.html`,
+      async ({ params }) => {
+        const item = entries().find((item) => item.name === params.slug)
+        if (!item?.experience || item.experience.revision !== params.revision)
+          return new HttpResponse(null, { status: 404 })
+        labHeadRequests += 1
+        const headers = labEntryHeaders()
+        const failed = labHeadMode === 'error'
+        if (labHeadDelayMs) await Bun.sleep(labHeadDelayMs)
+        return failed
+          ? new HttpResponse(null, { status: 503 })
+          : new HttpResponse(null, { headers })
+      }
+    ),
     http.get(`${origin}/use-case-manifest/*`, async ({ request }) => {
       const path = decodeURIComponent(
         new URL(request.url).pathname.slice('/use-case-manifest/'.length)
@@ -264,11 +308,21 @@ export const useCaseManifestHandlers = (origin: string) => {
             return new HttpResponse(labScreenshot, { headers: { 'Content-Type': 'image/svg+xml' } })
           // The sample with a published video also has a compact introduction preview.
           const hasPreview = Boolean(item.video)
-          if (path === `${prefix}lab.json`)
+          if (path === `${prefix}lab.json`) {
+            labDescriptorRequests += 1
+            const responseMode = labDescriptorMode
+            if (
+              labDescriptorDelayMs &&
+              (!labDescriptorDelaySlug || labDescriptorDelaySlug === item.name)
+            )
+              await Bun.sleep(labDescriptorDelayMs)
+            if (responseMode !== 'normal')
+              return new HttpResponse(null, { status: responseMode === 'missing' ? 404 : 503 })
             return HttpResponse.json({
               ...labDescriptor,
               assets: hasPreview ? [labPreviewAsset] : []
             })
+          }
           if (
             path === `${prefix}introduction.mp4` ||
             (hasPreview && path === `${prefix}introduction-preview.mp4`)
@@ -279,7 +333,7 @@ export const useCaseManifestHandlers = (origin: string) => {
             })
           }
           if (path === `${prefix}${labDescriptor.entry.file_name}`)
-            return HttpResponse.html(labDocument)
+            return HttpResponse.html(labDocument, { headers: labEntryHeaders() })
         }
         // Serve unchanged session JSON and objects restored to their storage-key directories.
         const prefix = `${item.name}/extracted/`
@@ -306,7 +360,7 @@ export const useCaseManifestHandlers = (origin: string) => {
             }
           )
         }
-        if (path === `${item.name}/${item.cover.file_name}`) {
+        if (item.cover && path === `${item.name}/${item.cover.file_name}`) {
           return new HttpResponse(mockUseCaseCover, {
             headers: { 'Content-Type': 'image/svg+xml' }
           })

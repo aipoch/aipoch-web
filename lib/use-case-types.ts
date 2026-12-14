@@ -343,7 +343,7 @@ export interface UseCaseManifestItem {
   video?: { type: string; file_path: string; file_name?: string }
   title: string
   name: string
-  cover: UseCaseManifestResource
+  cover?: UseCaseManifestResource
   case: UseCaseManifestResource & { release_url: string }
   introduction?: UseCaseManifestResource
   /** Optional taxonomy: display label plus its kebab-case key. */
