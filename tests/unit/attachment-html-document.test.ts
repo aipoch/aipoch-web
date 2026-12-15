@@ -86,6 +86,24 @@ test('HTML preparation rejects excessive initial width and depth before reading 
   }
 })
 
+test('preserves a full-size inline script and image offsets across parser text runs', async () => {
+  const prefix = '<!doctype html><pre>\n猫 &amp; seed</pre><script>const data="'
+  const suffix = '"</script><template><img src="plot.bmp"></template><img src="plot.bmp">'
+  const html =
+    prefix + 'a'.repeat(MAX_HTML_INTRODUCTION_BYTES - Buffer.byteLength(prefix + suffix)) + suffix
+  const parts = await attachmentHtmlParts(
+    html,
+    index,
+    'att_note',
+    async () => new Blob(['x']),
+    signal
+  )
+  expect(parts).toHaveLength(3)
+  expect(parts[0] === html.slice(0, html.lastIndexOf('src='))).toBe(true)
+  expect(parts[1]).toMatchObject({ fileId: bitmap.id })
+  expect(parts[2]).toBe('>')
+})
+
 test('reads HTML as strict UTF-8 at exactly eight MiB and rejects one extra byte', async () => {
   const source = `${'测'.repeat(Math.floor(MAX_HTML_INTRODUCTION_BYTES / 3))}ab`
   const blob = new Blob([source])

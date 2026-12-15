@@ -1,5 +1,5 @@
 import type { UseCasePackage } from '../use-case-types'
-import { ATTACHMENT_INDEX, isAttachmentName } from './attachment-index'
+import { ATTACHMENT_INDEX, isAttachmentName, MAX_ATTACHMENT_FILES } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
@@ -11,6 +11,8 @@ const ENTRY_PATH =
   /^(manifest\.json|session\.json|records\.json|ro-crate-metadata\.json|README\.md|objects\/[a-f0-9]{64})$/
 // Bound untrusted decompression and JSON allocations while allowing the 650 MiB release.
 export const MAX_ARCHIVE_BYTES = 1024 ** 3
+export const MAX_INVENTORY = 10_000
+const MAX_MEMBERS = MAX_INVENTORY + MAX_ATTACHMENT_FILES + 5 // Native index and archive metadata
 const MAX_EXPANDED_BYTES = 2 * 1024 ** 3
 const MAX_JSON_BYTES = 128 * 1024 ** 2
 const JSON_ENTRIES = new Set(['manifest.json', 'session.json', 'records.json', ATTACHMENT_INDEX])
@@ -202,6 +204,8 @@ export async function readArchive(
         await take((512 - (size % 512)) % 512)
         continue
       }
+      if (names.size + directories.size >= MAX_MEMBERS)
+        throw new Error('Too many files in package.')
       if (!pax && type === 53 && size === 0 && /^(objects|attachment)\/?$/.test(path)) {
         const directory = path.replace(/\/$/, '')
         if (directories.has(directory)) throw new Error('Duplicate archive directory.')
@@ -220,8 +224,7 @@ export async function readArchive(
         throw new Error(`Unsupported archive entry: ${path}`)
       pax = undefined
       const key = path.normalize('NFC').toLowerCase()
-      if (names.has(key) || names.size >= 20000)
-        throw new Error('Duplicate entry or too many files in package.')
+      if (names.has(key)) throw new Error('Duplicate entry or too many files in package.')
       names.add(key)
       if (size > MAX_JSON_BYTES && JSON_ENTRIES.has(path))
         throw new Error(`${path} exceeds the 128 MiB JSON limit.`)

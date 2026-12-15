@@ -78,6 +78,7 @@ async function capture(page: Page, profile: Profile, step: string, subject?: Loc
   if (!output) return
   const directory = join(output, profile)
   await mkdir(directory, { recursive: true })
+  await dismissConsent(page)
   await subject?.scrollIntoViewIfNeeded()
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   await writeFile(
@@ -889,11 +890,16 @@ export async function verifyEmptyLegacyHtmlAttachments(web: string, api: string)
       const detailTitle = page.getByRole('heading', { name: 'Legacy HTML attachment', exact: true })
       const replayBody = page.locator('.osp-session')
       for (const replay of [false, true]) {
-        const [response] = await Promise.all([
-          page.waitForResponse(index),
+        // A render may abort discovery after headers. Inspect the completed index read.
+        const [request] = await Promise.all([
+          page.waitForEvent('requestfinished', {
+            predicate: (request) => request.url() === index,
+            timeout: 30_000
+          }),
           page.goto(replay ? `${path}/replay` : path, { waitUntil: 'domcontentloaded' })
         ])
-        expect(response.ok()).toBe(true)
+        const response = await request.response()
+        if (!response?.ok()) throw new Error('Legacy attachment index was unavailable.')
         expect((await response.json()).files).toHaveLength(1)
         if (replay) await expect(replayBody).toBeAttached()
         else await expect(detailTitle).toBeVisible()
@@ -1007,7 +1013,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${caseBase}extracted/manifest.json`, async (route) => {
         const response = await route.fetch()
         const manifest = await response.json()
-        manifest.requiredFeatures.push('attachment-resources-v1')
+        manifest.requiredFeatures.push('attachment-resources-v1', 'attachment-introduction-html-v1')
         await route.fulfill({ response, json: manifest })
       })
       const budgetRequests: string[] = []
@@ -1192,24 +1198,30 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
   )
 }
 
-export async function verifyHtmlIntroductionArchive(web: string, api: string) {
+export async function verifyHtmlConnectorDownloads(
+  web: string,
+  api: string,
+  transport: 'archive' | 'CDN'
+) {
   await withOfficialCases(
     web,
     api,
     async (context, profile) => {
-      const slug = 'interactive-introduction-archive'
+      const archive = transport === 'archive'
+      const slug = archive ? 'interactive-introduction-archive' : 'interactive-introduction'
+      const zip = await Bun.file('mocks/fixtures/science-detail-attachments/demo.zip').bytes()
       const url = `${web}${galleryPath}/${slug}`
       for (const detail of [true, false]) {
         const page = await context.newPage()
         const packageCount = await packagesServed(api)
         await page.goto(detail ? url : `${url}/replay`, { waitUntil: 'domcontentloaded' })
         await dismissConsent(page)
-        await revealHtmlIntroduction(page, detail, true)
+        await revealHtmlIntroduction(page, detail, archive)
         const frame = htmlIntroductionFrame(page)
         await expect(
           frame.getByRole('heading', { name: 'Seedling growth over six days' })
         ).toBeVisible({ timeout: 15_000 })
-        expect(await packagesServed(api)).toBe(packageCount + 1)
+        expect(await packagesServed(api)).toBe(packageCount + Number(archive))
         await frame.getByRole('button', { name: 'Millimeters' }).click()
         await expect(frame.getByText(/18 mm/)).toBeVisible()
         await expect(frame.getByAltText('Seedling height trend')).toHaveAttribute(
@@ -1219,7 +1231,7 @@ export async function verifyHtmlIntroductionArchive(web: string, api: string) {
         await capture(
           page,
           profile,
-          `24-html-archive-${detail ? 'detail' : 'replay'}`,
+          `24-html-${transport}-${detail ? 'detail' : 'replay'}`,
           page.locator('[title="Preview of introduction.html"]')
         )
         const [tab] = await Promise.all([
@@ -1232,6 +1244,38 @@ export async function verifyHtmlIntroductionArchive(web: string, api: string) {
         await tab.reload({ waitUntil: 'domcontentloaded' })
         await expect(tab.getByRole('row', { name: '6 5.6' })).toBeVisible({ timeout: 15_000 })
         await tab.close()
+
+        const [connector] = await Promise.all([
+          context.waitForEvent('page'),
+          frame.getByRole('link', { name: 'Download Connector ZIP' }).click()
+        ])
+        const heading = connector.getByRole('heading', { name: 'demo.zip' })
+        await expect(heading).toBeVisible({ timeout: 15_000 })
+        await connector.reload({ waitUntil: 'domcontentloaded' })
+        await expect(heading).toBeVisible({ timeout: 15_000 })
+        await expect(connector.getByText('This file is available to download.')).toBeVisible()
+        const button = connector.getByRole('button', { name: 'Download file' })
+        if (!archive) {
+          const zipUrl = `${api}/use-case-manifest/${slug}/attachment/demo.zip`
+          await context.route(
+            zipUrl,
+            (route) =>
+              route.fulfill({
+                body: Buffer.alloc(zip.length),
+                headers: { 'Access-Control-Allow-Origin': web }
+              }),
+            { times: 1 }
+          )
+          await button.click()
+          await expect(
+            connector.getByRole('alert').filter({ hasText: 'Could not verify or download' })
+          ).toBeVisible()
+        }
+        const [download] = await Promise.all([connector.waitForEvent('download'), button.click()])
+        expect(download.suggestedFilename()).toBe('demo.zip')
+        expect(await Bun.file(await download.path()).bytes()).toEqual(zip)
+        await download.delete()
+        await connector.close()
         await page.close()
       }
     },

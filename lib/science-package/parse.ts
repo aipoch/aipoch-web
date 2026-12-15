@@ -10,7 +10,7 @@ import type {
   UseCaseAsset,
   UseCaseSession
 } from '../use-case-types'
-import { type ArchiveEntry, readArchive, readJson } from './archive'
+import { type ArchiveEntry, MAX_INVENTORY, readArchive, readJson } from './archive'
 import {
   ATTACHMENT_FEATURE,
   ATTACHMENT_INDEX,
@@ -140,6 +140,7 @@ const validateManifest = (manifest: Manifest) => {
     throw new Error('Unsupported .science manifest format or schema version.')
   if (
     !Array.isArray(manifest.inventory) ||
+    manifest.inventory.length > MAX_INVENTORY ||
     !manifest.source ||
     typeof manifest.source.title !== 'string'
   )

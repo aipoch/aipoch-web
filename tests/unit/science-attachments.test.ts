@@ -28,6 +28,7 @@ const attachmentFeatures = [
   'attachment-folders-v1',
   'attachment-capacity-v1'
 ]
+const htmlFeature = 'attachment-introduction-html-v1'
 const addedAt = '2026-12-07T12:00:00Z'
 const payload = Buffer.from('Supplemental contents')
 const sha256 = createHash('sha256').update(payload).digest('hex')
@@ -72,25 +73,45 @@ const currentIndex = (projectId: string, sessionId: string) => ({
   ]
 })
 
-test('verifies four-level folders, 51 ordinary files and resource digests in an archive', async () => {
+function fullIndex(projectId: string, sessionId: string) {
+  const index = currentIndex(projectId, sessionId)
+  for (let n = 51; n < 1000; n++) index.files.push(attachment(String(n), `source-${n}.txt`))
+  return index
+}
+
+test('verifies four-level folders, 1,000 ordinary files and resource digests in an archive', async () => {
   const sample = await scienceAttachmentSample(1)
   const files = Object.fromEntries(
     [...sample.files].filter(([path]) => !path.startsWith('attachment/'))
   )
   const manifest = JSON.parse(files['manifest.json'].toString())
-  const index = currentIndex(manifest.source.projectId, manifest.source.sessionId)
-  manifest.requiredFeatures = attachmentFeatures
+  const index = fullIndex(manifest.source.projectId, manifest.source.sessionId)
+  const zip = Buffer.from(
+    await Bun.file('mocks/fixtures/science-detail-attachments/demo.zip').bytes()
+  )
+  index.files.push({
+    ...attachment('demo', 'bundle.bin'),
+    originalName: 'Demo.ZIP',
+    size: zip.length,
+    sha256: digest(zip),
+    resource: { kind: 'connector', id: 'demo', name: 'Demo' }
+  })
+  manifest.requiredFeatures = [...attachmentFeatures, 'attachment-connector-zip-v1']
   files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
   files['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
   for (const file of index.files) files[`attachment/${file.name}`] = payload
 
-  const { attachments } = await readVerifiedPackage(new Blob([packScience(files) as BlobPart]))
+  files['attachment/bundle.bin'] = zip
+  const read = () => readVerifiedPackage(new Blob([packScience(files) as BlobPart]))
+  const { attachments } = await read()
   expect(attachments?.index).toEqual(index)
   expect(await attachments?.files['att_markdown-file'].text()).toBe(payload.toString())
+  files['attachment/bundle.bin'] = Buffer.alloc(zip.length)
+  await expect(read()).rejects.toThrow('Attachment verification failed: attachment/bundle.bin')
 })
 
 test('discovers a current extracted package and reads its index and flat payload on demand', async () => {
-  const index = currentIndex('project', 'session')
+  const index = fullIndex('project', 'session')
   const base = 'https://example.test/case/extracted/'
   const fetch = spyOn(globalThis, 'fetch')
   fetch
@@ -121,6 +142,36 @@ test('discovers a current extracted package and reads its index and flat payload
       'https://example.test/case/attachment/attachment.json',
       'https://example.test/case/attachment/attachment.md'
     ])
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('checks the Connector ZIP feature against the original resource before projection', async () => {
+  const index = currentIndex('project', 'session')
+  const connector = {
+    ...attachment('connector', 'Introduction.HTML'),
+    originalName: 'Bundle.ZIP',
+    resource: { kind: 'connector' as const, id: 'demo', name: 'Demo' }
+  }
+  const raw = { ...index, files: [...index.files, connector] }
+  const features = [...attachmentFeatures, 'attachment-connector-zip-v1']
+  expect(() => parseAttachmentIndex(index, features)).toThrow(/Connector/)
+  expect(() => parseAttachmentIndex(raw, attachmentFeatures)).toThrow(/Connector/)
+  const source = {
+    identity: index,
+    features,
+    base: 'https://example.test/attachment/',
+    extractedBaseUrl: 'https://example.test/extracted/'
+  }
+  const fetch = spyOn(globalThis, 'fetch')
+  try {
+    fetch.mockResolvedValueOnce(Response.json(raw)).mockResolvedValueOnce(Response.json(raw))
+    const signal = new AbortController().signal
+    expect(await loadAttachmentIndex(source, signal)).toEqual(index)
+    await expect(
+      loadAttachmentIndex({ ...source, features: attachmentFeatures }, signal)
+    ).rejects.toThrow(/Connector/)
   } finally {
     fetch.mockRestore()
   }
@@ -348,14 +399,16 @@ test('rejects inconsistent declarations, invalid folder trees and bad resource d
   ).toThrow(/attachment index/i)
 })
 
-test('requires the extended-capacity flag only for 51–100 ordinary files', () => {
+test('requires the extended-capacity flag only for 51–1,000 ordinary files including the introduction', () => {
   const { projectId, sessionId, revision, schemaVersion } = currentIndex('project', 'session')
-  const ordinary = Array.from({ length: 101 }, (_, i) => attachment(String(i), `file-${i}.txt`))
+  const ordinary = Array.from({ length: 1001 }, (_, i) =>
+    attachment(String(i), i === 0 ? 'introduction.html' : `file-${i}.txt`)
+  )
   const resources = Array.from({ length: 50 }, (_, i) => ({
     ...attachment(`resource-${i}`, `resource-${i}.zip`),
     resource: { kind: 'skill' as const, id: String(i), name: `Skill ${i}` }
   }))
-  const read = (count: number, extended: boolean) =>
+  const read = (count: number, extended: boolean, stored = resources) =>
     parseAttachmentIndex(
       {
         projectId,
@@ -363,17 +416,30 @@ test('requires the extended-capacity flag only for 51–100 ordinary files', () 
         revision,
         schemaVersion,
         categories: [],
-        files: [...ordinary.slice(0, count), ...resources]
+        introductionFormat: 'html',
+        files: [...ordinary.slice(0, count), ...stored]
       },
-      extended
-        ? ['attachment', 'attachment-resources-v1', 'attachment-capacity-v1']
-        : attachmentFeatures.slice(0, 2)
+      [
+        'attachment',
+        'attachment-resources-v1',
+        htmlFeature,
+        ...(extended ? ['attachment-capacity-v1'] : [])
+      ]
     )
   expect(read(50, false).files).toHaveLength(100)
   expect(() => read(50, true)).toThrow(/capacity declaration/i)
   expect(() => read(51, false)).toThrow(/capacity declaration/i)
   expect(read(100, true).files).toHaveLength(150)
-  expect(() => read(101, true)).toThrow(/attachment index/i)
+  expect(read(101, true).files).toHaveLength(151)
+  expect(read(1000, true).files).toHaveLength(1050)
+  expect(() => read(1001, true, resources.slice(0, 1))).toThrow(/resource declaration/i)
+  const extra = {
+    ...resources[0],
+    id: 'att_extra',
+    name: 'extra.zip',
+    resource: { ...resources[0].resource, id: 'extra' }
+  }
+  expect(() => read(1, false, [...resources, extra])).toThrow(/resource declaration/i)
 })
 
 test('rejects attachment subfeatures without attachment in either transport', async () => {
@@ -384,7 +450,11 @@ test('rejects attachment subfeatures without attachment in either transport', as
   const manifest = JSON.parse(files['manifest.json'].toString())
   const fetch = spyOn(globalThis, 'fetch')
   try {
-    for (const feature of attachmentFeatures.slice(1)) {
+    for (const feature of [
+      ...attachmentFeatures.slice(1),
+      'attachment-connector-zip-v1',
+      htmlFeature
+    ]) {
       manifest.requiredFeatures = [feature]
       files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
       fetch.mockResolvedValue(Response.json(manifest))
@@ -443,6 +513,22 @@ test('reads long attachment names with the desktop tar writer’s ustar prefix a
   const archive = gzipSync(Buffer.concat([...members, Buffer.alloc(1024)]))
   const entries = await readArchive(new Blob([archive]))
   expect([...entries.keys()]).toEqual(names.map((name) => `attachment/${name}`))
+})
+
+test('enforces native archive member and inventory ceilings', async () => {
+  const members = Object.fromEntries(
+    Array.from({ length: 11_056 }, (_, i) => [`attachment/${i}`, Buffer.alloc(0)])
+  )
+  await expect(readArchive(new Blob([packScience(members) as BlobPart]))).rejects.toThrow(
+    /too many files/i
+  )
+  const files = Object.fromEntries((await scienceAttachmentSample(1)).files)
+  const manifest = JSON.parse(files['manifest.json'].toString())
+  manifest.inventory = Array(10_001).fill(manifest.inventory[0])
+  files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
+  await expect(readVerifiedPackage(new Blob([packScience(files) as BlobPart]))).rejects.toThrow(
+    'Invalid package manifest.'
+  )
 })
 
 test('keeps a known attachment source retryable when its discovery document is unavailable', async () => {
@@ -506,15 +592,27 @@ test('selects a single introduction from the verified archive index', async () =
   const note = index.files.find((file: { name: string }) => file.name === 'introduction.md')
   index.files.push({ ...note, id: 'att_html', name: 'introduction.html', mimeType: 'text/html' })
   source['attachment/introduction.html'] = source['attachment/introduction.md']
+  const manifest = JSON.parse(source['manifest.json'].toString())
+  const read = (declared: boolean) => {
+    const requiredFeatures = [...manifest.requiredFeatures, ...(declared ? [htmlFeature] : [])]
+    source['manifest.json'] = Buffer.from(JSON.stringify({ ...manifest, requiredFeatures }))
+    source['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+    return readVerifiedPackage(new Blob([packScience(source) as BlobPart]))
+  }
   for (const format of [undefined, 'md', 'html']) {
     index.introductionFormat = format
-    source['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
-    const { attachments } = await readVerifiedPackage(new Blob([packScience(source) as BlobPart]))
+    await expect(read(format !== 'html')).rejects.toThrow(/HTML introduction declaration/)
+    const { attachments } = await read(format === 'html')
     expect(
       attachments?.index.files.filter((f) => f.name.startsWith('introduction.')).map((f) => f.name)
     ).toEqual([`introduction.${format ?? 'md'}`])
     expect(Boolean(attachments?.files.att_html)).toBe(format === 'html')
   }
+  delete source['attachment/introduction.html']
+  await expect(read(true)).rejects.toThrow(/Attachment verification failed/)
+  index.files.pop()
+  await expect(read(true)).rejects.toThrow(/HTML introduction declaration/)
+  expect((await read(false)).attachments?.index.introductionFormat).toBe('html')
   for (const format of ['mixed', null]) {
     expect(() =>
       parseAttachmentIndex({ ...index, introductionFormat: format }, attachmentFeatures)
@@ -592,6 +690,17 @@ test('omits a verified empty legacy HTML CDN index and retains genuine resource 
     fetch.mockResolvedValueOnce(Response.json(index))
     expect(await loadAttachmentIndex(source, signal)).toBeUndefined()
 
+    const selected = { ...index, introductionFormat: 'html' }
+    const marked = { ...source, features: [...source.features, htmlFeature] }
+    fetch.mockResolvedValueOnce(Response.json(selected)).mockResolvedValueOnce(Response.json(index))
+    await expect(loadAttachmentIndex(source, signal)).rejects.toThrow(
+      /HTML introduction declaration/
+    )
+    await expect(loadAttachmentIndex(marked, signal)).rejects.toThrow(
+      /HTML introduction declaration/
+    )
+    fetch.mockResolvedValueOnce(Response.json(selected))
+    expect(await loadAttachmentIndex(marked, signal)).toEqual(selected)
     fetch.mockResolvedValueOnce(Response.json({ ...index, sessionId: 'other-session' }))
     await expect(loadAttachmentIndex(source, signal)).rejects.toThrow('different session')
 
