@@ -4,7 +4,13 @@ export const PACKAGE_NOTE_FILENAME = 'introduction.md'
 const RESOURCE_FEATURE = 'attachment-resources-v1'
 const FOLDER_FEATURE = 'attachment-folders-v1'
 const CAPACITY_FEATURE = 'attachment-capacity-v1'
-export const ATTACHMENT_SUBFEATURES = [RESOURCE_FEATURE, FOLDER_FEATURE, CAPACITY_FEATURE]
+const CONNECTOR_ZIP_FEATURE = 'attachment-connector-zip-v1'
+export const ATTACHMENT_SUBFEATURES = [
+  RESOURCE_FEATURE,
+  FOLDER_FEATURE,
+  CAPACITY_FEATURE,
+  CONNECTOR_ZIP_FEATURE
+]
 
 const REPLAY_PACKAGE_FEATURES = new Set([
   'literature',
@@ -26,7 +32,8 @@ export const assertSupportedPackageFeatures = (features: readonly string[]) => {
 
 const RESOURCE_LIMIT = 50
 const LEGACY_FILE_LIMIT = 50
-const FILE_LIMIT = 100
+const FILE_LIMIT = 1000
+export const MAX_ATTACHMENT_FILES = FILE_LIMIT + RESOURCE_LIMIT
 const MAX_FOLDER_LEVELS = 4
 
 interface AttachmentResource {
@@ -167,7 +174,7 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     !Array.isArray(index.categories) ||
     index.categories.length > 50 ||
     !Array.isArray(index.files) ||
-    index.files.length > FILE_LIMIT + RESOURCE_LIMIT ||
+    index.files.length > MAX_ATTACHMENT_FILES ||
     (index.resourceReferences !== undefined &&
       (!Array.isArray(index.resourceReferences) ||
         index.resourceReferences.length > RESOURCE_LIMIT))
@@ -225,6 +232,9 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
   const ordinaryFiles = index.files.length - resources.length
   const hasFolders = index.categories.some(({ parentId }) => parentId !== undefined)
   const hasExtendedCapacity = ordinaryFiles > LEGACY_FILE_LIMIT
+  const hasConnectorArchive = index.files.some(
+    (file) => file.resource?.kind === 'connector' && /\.zip$/i.test(file.originalName)
+  )
   if (
     resources.length > RESOURCE_LIMIT ||
     ordinaryFiles > FILE_LIMIT ||
@@ -232,6 +242,8 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     Boolean(resources.length || references.length) !== features.includes(RESOURCE_FEATURE)
   )
     throw new Error('Invalid attachment resource declaration.')
+  if (hasConnectorArchive !== features.includes(CONNECTOR_ZIP_FEATURE))
+    throw new Error('Invalid attachment Connector archive declaration.')
   if (hasFolders !== features.includes(FOLDER_FEATURE))
     throw new Error('Invalid attachment folder declaration.')
   if (hasExtendedCapacity !== features.includes(CAPACITY_FEATURE))

@@ -166,6 +166,16 @@ loads and gives the document no access to the host or CDN credentials. Archive
 fallback reads the same index and files from the verified `.science` package.
 The open-science-usecases repository owns publication.
 
+The index allows 1,000 ordinary files including the introduction, 50 resource
+files and 50 resource references. Packages with 51–1,000 ordinary files must
+declare `attachment-capacity-v1`; smaller packages must omit it. The archive
+limits are 10,000 inventory entries and 11,055 members overall.
+
+`attachment-connector-zip-v1` is required exactly when a stored Connector's
+`originalName` ends in `.zip` (case-insensitive). Both transports validate the
+original index before hiding inactive introductions. Connector ZIPs are verified
+downloads only. Web never unpacks or runs them.
+
 - **Gallery order:** The published manifest lists the newest cases first. The gallery preserves
   that order when filtering by category and revealing batches of six.
 - **Publish:** Preserve `session.json` and restore archive objects to their inventory

@@ -1,4 +1,11 @@
-import { defaultTreeAdapter, type DefaultTreeAdapterTypes, parse } from 'parse5'
+import {
+  type DefaultTreeAdapterMap,
+  type DefaultTreeAdapterTypes,
+  defaultTreeAdapter,
+  Parser,
+  type Token,
+  Tokenizer
+} from 'parse5'
 import type { AttachmentIndex } from '@/lib/science-package/attachment-index'
 import { createNoteImages, noteImageMimeType, type ReadNoteImage } from './attachment-note-images'
 import { MAX_NOTE_DEPTH, MAX_NOTE_NODES } from './attachment-note-limits'
@@ -13,6 +20,19 @@ export class HtmlIntroductionComplexityError extends Error {
   }
 }
 
+// parse5 7.3.0 coalesces runs of character tokens here. Only the leading newline
+// check needs their text. Recheck this protected hook when updating parse5.
+class IntroductionTokenizer extends Tokenizer {
+  protected override _appendCharToCurrentCharacterToken(
+    type: Token.CharacterToken['type'],
+    chars: string
+  ): void {
+    const token = this.currentCharacterToken
+    if (token?.type === type && token.chars.length >= 2) return
+    super._appendCharToCurrentCharacterToken(type, chars)
+  }
+}
+
 function parseHtmlIntroduction(html: string) {
   // Enforce the budget during parsing as well as on the final tree. Malformed HTML can
   // move nodes in and out of the tree while the parser reconstructs formatting elements.
@@ -22,7 +42,7 @@ function parseHtmlIntroduction(html: string) {
     nodes += added
     if (nodes > MAX_NOTE_NODES) throw new HtmlIntroductionComplexityError()
   }
-  return parse(html, {
+  const parser = new Parser<DefaultTreeAdapterMap>({
     sourceCodeLocationInfo: true,
     treeAdapter: {
       ...defaultTreeAdapter,
@@ -34,14 +54,14 @@ function parseHtmlIntroduction(html: string) {
         count()
         return defaultTreeAdapter.createCommentNode(...args)
       },
-      insertText: (parent, text) => {
+      insertText: (parent) => {
         const before = parent.childNodes.length
-        defaultTreeAdapter.insertText(parent, text)
+        defaultTreeAdapter.insertText(parent, '')
         count(parent.childNodes.length - before)
       },
-      insertTextBefore: (parent, text, reference) => {
+      insertTextBefore: (parent, _text, reference) => {
         const before = parent.childNodes.length
-        defaultTreeAdapter.insertTextBefore(parent, text, reference)
+        defaultTreeAdapter.insertTextBefore(parent, '', reference)
         count(parent.childNodes.length - before)
       },
       onItemPush: () => {
@@ -52,6 +72,9 @@ function parseHtmlIntroduction(html: string) {
       }
     }
   })
+  parser.tokenizer = new IntroductionTokenizer(parser.options, parser)
+  parser.tokenizer.write(html, true)
+  return parser.document
 }
 
 // Use source offsets to preserve the author's doctype, DOM, styles and script text.

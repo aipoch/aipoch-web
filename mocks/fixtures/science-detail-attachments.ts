@@ -44,8 +44,25 @@ async function readInteractiveIntroduction() {
   const html = await readFile(
     new URL('./science-detail-attachments/interactive-introduction.html', import.meta.url)
   )
+  const zip = await readFile(new URL('./science-detail-attachments/demo.zip', import.meta.url))
+  const manifestBytes = files.get('manifest.json')
+  if (!manifestBytes) throw new Error('Rainfall fixture is missing its manifest.')
+  const manifest = JSON.parse(manifestBytes.toString())
+  manifest.requiredFeatures.push('attachment-resources-v1', 'attachment-connector-zip-v1')
+  files.set('manifest.json', Buffer.from(JSON.stringify(manifest)))
+  files.set('attachment/demo.zip', zip)
   index.introductionFormat = 'html'
   index.files.push(
+    {
+      ...note,
+      id: 'att_demo',
+      name: 'demo.zip',
+      originalName: 'Demo.ZIP',
+      resource: { kind: 'connector', id: 'demo', name: 'Demo' },
+      mimeType: 'application/zip',
+      size: zip.length,
+      sha256: digest(zip)
+    },
     {
       ...note,
       id: 'att_html',

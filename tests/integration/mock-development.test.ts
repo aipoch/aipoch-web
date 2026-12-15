@@ -10,7 +10,7 @@ import {
   verifyCaseDetailAttachmentRecovery,
   verifyEmptyLegacyHtmlAttachments,
   verifyHtmlAttachmentNote,
-  verifyHtmlIntroductionArchive,
+  verifyHtmlConnectorDownloads,
   verifyHtmlIntroductionLimits,
   verifyNativeAttachmentJourney,
   verifyResizableCasePreview
@@ -1081,9 +1081,11 @@ describe('mock development end to end', () => {
     await verifyHtmlAttachmentNote(web, api)
   }, 180000)
 
-  test('HTML introductions remain interactive in a verified archive on detail and Replay', async () => {
-    await verifyHtmlIntroductionArchive(web, api)
-  }, 180000)
+  for (const transport of ['archive', 'CDN'] as const) {
+    test(`HTML introductions and Connector ZIPs work through ${transport} on detail and Replay`, async () => {
+      await verifyHtmlConnectorDownloads(web, api, transport)
+    }, 180000)
+  }
 
   test(
     'HTML introduction previews enforce the UTF-8 byte limit and verify oversize downloads',
