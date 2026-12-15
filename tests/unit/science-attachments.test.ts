@@ -28,6 +28,7 @@ const attachmentFeatures = [
   'attachment-folders-v1',
   'attachment-capacity-v1'
 ]
+const htmlFeature = 'attachment-introduction-html-v1'
 const addedAt = '2026-12-07T12:00:00Z'
 const payload = Buffer.from('Supplemental contents')
 const sha256 = createHash('sha256').update(payload).digest('hex')
@@ -418,9 +419,12 @@ test('requires the extended-capacity flag only for 51–1,000 ordinary files inc
         introductionFormat: 'html',
         files: [...ordinary.slice(0, count), ...stored]
       },
-      extended
-        ? ['attachment', 'attachment-resources-v1', 'attachment-capacity-v1']
-        : attachmentFeatures.slice(0, 2)
+      [
+        'attachment',
+        'attachment-resources-v1',
+        htmlFeature,
+        ...(extended ? ['attachment-capacity-v1'] : [])
+      ]
     )
   expect(read(50, false).files).toHaveLength(100)
   expect(() => read(50, true)).toThrow(/capacity declaration/i)
@@ -446,7 +450,11 @@ test('rejects attachment subfeatures without attachment in either transport', as
   const manifest = JSON.parse(files['manifest.json'].toString())
   const fetch = spyOn(globalThis, 'fetch')
   try {
-    for (const feature of [...attachmentFeatures.slice(1), 'attachment-connector-zip-v1']) {
+    for (const feature of [
+      ...attachmentFeatures.slice(1),
+      'attachment-connector-zip-v1',
+      htmlFeature
+    ]) {
       manifest.requiredFeatures = [feature]
       files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
       fetch.mockResolvedValue(Response.json(manifest))
@@ -584,15 +592,27 @@ test('selects a single introduction from the verified archive index', async () =
   const note = index.files.find((file: { name: string }) => file.name === 'introduction.md')
   index.files.push({ ...note, id: 'att_html', name: 'introduction.html', mimeType: 'text/html' })
   source['attachment/introduction.html'] = source['attachment/introduction.md']
+  const manifest = JSON.parse(source['manifest.json'].toString())
+  const read = (declared: boolean) => {
+    const requiredFeatures = [...manifest.requiredFeatures, ...(declared ? [htmlFeature] : [])]
+    source['manifest.json'] = Buffer.from(JSON.stringify({ ...manifest, requiredFeatures }))
+    source['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+    return readVerifiedPackage(new Blob([packScience(source) as BlobPart]))
+  }
   for (const format of [undefined, 'md', 'html']) {
     index.introductionFormat = format
-    source['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
-    const { attachments } = await readVerifiedPackage(new Blob([packScience(source) as BlobPart]))
+    await expect(read(format !== 'html')).rejects.toThrow(/HTML introduction declaration/)
+    const { attachments } = await read(format === 'html')
     expect(
       attachments?.index.files.filter((f) => f.name.startsWith('introduction.')).map((f) => f.name)
     ).toEqual([`introduction.${format ?? 'md'}`])
     expect(Boolean(attachments?.files.att_html)).toBe(format === 'html')
   }
+  delete source['attachment/introduction.html']
+  await expect(read(true)).rejects.toThrow(/Attachment verification failed/)
+  index.files.pop()
+  await expect(read(true)).rejects.toThrow(/HTML introduction declaration/)
+  expect((await read(false)).attachments?.index.introductionFormat).toBe('html')
   for (const format of ['mixed', null]) {
     expect(() =>
       parseAttachmentIndex({ ...index, introductionFormat: format }, attachmentFeatures)
@@ -670,6 +690,17 @@ test('omits a verified empty legacy HTML CDN index and retains genuine resource 
     fetch.mockResolvedValueOnce(Response.json(index))
     expect(await loadAttachmentIndex(source, signal)).toBeUndefined()
 
+    const selected = { ...index, introductionFormat: 'html' }
+    const marked = { ...source, features: [...source.features, htmlFeature] }
+    fetch.mockResolvedValueOnce(Response.json(selected)).mockResolvedValueOnce(Response.json(index))
+    await expect(loadAttachmentIndex(source, signal)).rejects.toThrow(
+      /HTML introduction declaration/
+    )
+    await expect(loadAttachmentIndex(marked, signal)).rejects.toThrow(
+      /HTML introduction declaration/
+    )
+    fetch.mockResolvedValueOnce(Response.json(selected))
+    expect(await loadAttachmentIndex(marked, signal)).toEqual(selected)
     fetch.mockResolvedValueOnce(Response.json({ ...index, sessionId: 'other-session' }))
     await expect(loadAttachmentIndex(source, signal)).rejects.toThrow('different session')
 

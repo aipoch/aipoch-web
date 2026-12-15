@@ -892,7 +892,10 @@ export async function verifyEmptyLegacyHtmlAttachments(web: string, api: string)
       for (const replay of [false, true]) {
         // A render may abort discovery after headers. Inspect the completed index read.
         const [request] = await Promise.all([
-          page.waitForEvent('requestfinished', (request) => request.url() === index),
+          page.waitForEvent('requestfinished', {
+            predicate: (request) => request.url() === index,
+            timeout: 30_000
+          }),
           page.goto(replay ? `${path}/replay` : path, { waitUntil: 'domcontentloaded' })
         ])
         const response = await request.response()
@@ -1010,7 +1013,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${caseBase}extracted/manifest.json`, async (route) => {
         const response = await route.fetch()
         const manifest = await response.json()
-        manifest.requiredFeatures.push('attachment-resources-v1')
+        manifest.requiredFeatures.push('attachment-resources-v1', 'attachment-introduction-html-v1')
         await route.fulfill({ response, json: manifest })
       })
       const budgetRequests: string[] = []

@@ -48,7 +48,11 @@ async function readInteractiveIntroduction() {
   const manifestBytes = files.get('manifest.json')
   if (!manifestBytes) throw new Error('Rainfall fixture is missing its manifest.')
   const manifest = JSON.parse(manifestBytes.toString())
-  manifest.requiredFeatures.push('attachment-resources-v1', 'attachment-connector-zip-v1')
+  manifest.requiredFeatures.push(
+    'attachment-resources-v1',
+    'attachment-connector-zip-v1',
+    'attachment-introduction-html-v1'
+  )
   files.set('manifest.json', Buffer.from(JSON.stringify(manifest)))
   files.set('attachment/demo.zip', zip)
   index.introductionFormat = 'html'

@@ -5,7 +5,9 @@ const RESOURCE_FEATURE = 'attachment-resources-v1'
 const FOLDER_FEATURE = 'attachment-folders-v1'
 const CAPACITY_FEATURE = 'attachment-capacity-v1'
 const CONNECTOR_ZIP_FEATURE = 'attachment-connector-zip-v1'
+const HTML_FEATURE = 'attachment-introduction-html-v1'
 export const ATTACHMENT_SUBFEATURES = [
+  HTML_FEATURE,
   RESOURCE_FEATURE,
   FOLDER_FEATURE,
   CAPACITY_FEATURE,
@@ -242,6 +244,10 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     Boolean(resources.length || references.length) !== features.includes(RESOURCE_FEATURE)
   )
     throw new Error('Invalid attachment resource declaration.')
+  if (
+    index.files.some((file) => isHtmlIntroduction(file, index)) !== features.includes(HTML_FEATURE)
+  )
+    throw new Error('Invalid HTML introduction declaration.')
   if (hasConnectorArchive !== features.includes(CONNECTOR_ZIP_FEATURE))
     throw new Error('Invalid attachment Connector archive declaration.')
   if (hasFolders !== features.includes(FOLDER_FEATURE))
