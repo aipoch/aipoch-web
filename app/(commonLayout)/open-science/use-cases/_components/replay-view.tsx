@@ -169,7 +169,7 @@ export const ReplayView = ({
   return (
     <ReplayFrame slug={slug} isLab={isLab} packageInfo={packageInfo ?? undefined}>
       {'data' in state && state.data?.attachments && !refreshing ? (
-        <ReplayAttachments key={slug} source={state.data.attachments} />
+        <ReplayAttachments key={slug} slug={slug} source={state.data.attachments} />
       ) : null}
       {'data' in state && state.data && !refreshing ? (
         <SessionTranscript

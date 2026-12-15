@@ -1,26 +1,43 @@
 'use client'
 
 import { ChevronDown, Paperclip } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   AttachmentMismatch,
   assertSameAttachmentSession,
   attachmentUrl,
   discoverAttachments,
+  downloadVerifiedAttachmentBlob,
+  HTML_INTRODUCTION_DOWNLOAD_NOTICE,
   loadAttachmentIndex,
   MAX_ATTACHMENT_PREVIEW_BYTES,
+  MAX_HTML_INTRODUCTION_BYTES,
+  previewAttachmentBlob,
   previewAttachmentText,
+  readHtmlIntroduction,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
-import type {
-  AttachmentFile,
-  AttachmentIndex,
-  ReplayAttachments as AttachmentSource
+import {
+  type AttachmentFile,
+  type AttachmentIndex,
+  type ReplayAttachments as AttachmentSource,
+  isHtmlIntroduction
 } from '@/lib/science-package/attachment-index'
 import { formatByteSize } from './artifact-preview'
-import { AttachmentMarkdown } from './attachment-markdown'
 import { attachmentFolderLabel } from './attachment-presentation'
 import { downloadFileBlob } from './file-download-link'
+import { VerifiedAttachmentDownload } from './verified-attachment-download'
+
+const AttachmentNote = dynamic(
+  () => import('./attachment-note').then((module) => module.AttachmentNote),
+  { ssr: false, loading: () => <p role="status">Loading preview…</p> }
+)
+
+const AttachmentHtmlPreview = dynamic(
+  () => import('./attachment-html-preview').then((module) => module.AttachmentHtmlPreview),
+  { ssr: false, loading: () => <p role="status">Loading preview…</p> }
+)
 
 type ArchiveSource = Extract<AttachmentSource, { index: AttachmentIndex }>
 type ExtractedSource = Extract<AttachmentSource, { extractedBaseUrl: string }>
@@ -35,10 +52,14 @@ const kinds = { skill: 'Skill', connector: 'Connector', specialist: 'Specialist'
 const control =
   'rounded text-sm font-medium text-[#484a43] underline decoration-[#a7a89e] underline-offset-4 hover:text-[#10110f] focus-visible:outline-2 focus-visible:outline-offset-2'
 
-const canPreview = (file: AttachmentFile) =>
-  !file.resource &&
-  file.size <= MAX_ATTACHMENT_PREVIEW_BYTES &&
-  /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name)
+const canPreview = (file: AttachmentFile, index?: AttachmentIndex) => {
+  if (file.resource) return false
+  if (isHtmlIntroduction(file, index)) return file.size <= MAX_HTML_INTRODUCTION_BYTES
+  return (
+    file.size <= MAX_ATTACHMENT_PREVIEW_BYTES &&
+    /\.(?:md|markdown|txt|csv|json|log|tsv)$/i.test(file.name)
+  )
+}
 
 async function discoverReplayAttachments(
   source: ExtractedSource,
@@ -50,13 +71,23 @@ async function discoverReplayAttachments(
   return current
 }
 
-function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () => void }) {
+function AttachmentList({
+  slug,
+  source,
+  initialIndex,
+  onRemoved
+}: {
+  slug: string
+  source: Source
+  initialIndex?: AttachmentIndex
+  onRemoved?: () => void
+}) {
   const panelId = useId()
   const [open, setOpen] = useState(false)
   const [index, setIndex] = useState<AttachmentIndex | undefined>(
-    'index' in source ? source.index : undefined
+    'index' in source ? source.index : initialIndex
   )
-  const [indexFailed, setIndexFailed] = useState(false)
+  const [indexFailed, setIndexFailed] = useState(!index)
   const [preview, setPreview] = useState<Preview>()
   const indexRequest = useRef<AbortController | null>(null)
   const previewRequest = useRef<AbortController | null>(null)
@@ -68,28 +99,33 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
     []
   )
 
-  const refreshSource = async (source: CdnSource, signal: AbortSignal) => {
-    const current = await discoverReplayAttachments(source, signal, true)
-    if (!current && !signal.aborted) onRemoved?.()
-    return current
-  }
-
-  const requestIndex = async (refresh = false) => {
+  const retryIndex = async () => {
     if (!('base' in source) || indexRequest.current) return
     const controller = new AbortController()
     indexRequest.current = controller
     setIndexFailed(false)
     try {
-      const current = refresh ? await refreshSource(source, controller.signal) : source
-      if (!current) return
-      const loaded = await loadAttachmentIndex(current, controller.signal, refresh)
-      if (!controller.signal.aborted) setIndex(loaded)
+      const current = await discoverReplayAttachments(source, controller.signal, true)
+      const loaded = current && (await loadAttachmentIndex(current, controller.signal, true))
+      if (controller.signal.aborted) return
+      if (loaded) setIndex(loaded)
+      else onRemoved?.()
     } catch {
       if (!controller.signal.aborted) setIndexFailed(true)
     } finally {
       indexRequest.current = null
     }
   }
+
+  const readNoteImage = useCallback(
+    async (file: AttachmentFile, signal: AbortSignal) => {
+      if ('base' in source) return previewAttachmentBlob(source.base, file, signal)
+      const blob = source.files[file.id]
+      if (!blob) throw new Error('The verified package is missing this image.')
+      return blob
+    },
+    [source]
+  )
 
   const download = (file: AttachmentFile) => {
     if ('base' in source) {
@@ -106,26 +142,51 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
     previewRequest.current = controller
     setPreview({ status: 'loading', file })
     let current = file
+    const readText = async (
+      source: CdnSource,
+      file: AttachmentFile,
+      index?: AttachmentIndex,
+      refresh = false
+    ) =>
+      isHtmlIntroduction(file, index)
+        ? readHtmlIntroduction(
+            await previewAttachmentBlob(source.base, file, controller.signal, refresh),
+            controller.signal
+          )
+        : previewAttachmentText(source.base, file, controller.signal, refresh)
     try {
       let text: string
       if ('base' in source) {
         try {
-          text = await previewAttachmentText(source.base, file, controller.signal)
+          text = await readText(source, file, index)
         } catch (error) {
           if (!(error instanceof AttachmentMismatch)) throw error
           const updated = await refreshAttachmentIndex(source, index, controller.signal)
           if (controller.signal.aborted) return
-          if (!updated) {
+          if (!updated?.index) {
             onRemoved?.()
             return
           }
           setIndex(updated.index)
           const replacement = updated.index.files.find(({ id }) => id === file.id)
-          if (!replacement || !canPreview(replacement)) throw error
+          if (!replacement) throw error
           current = replacement
-          text = await previewAttachmentText(updated.source.base, current, controller.signal, true)
+          if (
+            isHtmlIntroduction(current, updated.index) &&
+            current.size > MAX_HTML_INTRODUCTION_BYTES
+          ) {
+            setPreview(undefined)
+            return
+          }
+          if (!canPreview(current, updated.index)) throw error
+          text = await readText(updated.source, current, updated.index, true)
         }
-      } else text = await source.files[file.id].text()
+      } else {
+        const blob = source.files[file.id]
+        text = isHtmlIntroduction(file, index)
+          ? await readHtmlIntroduction(blob, controller.signal)
+          : await blob.text()
+      }
       if (!controller.signal.aborted) setPreview({ status: 'ready', file: current, text })
     } catch {
       if (!controller.signal.aborted) setPreview({ status: 'error', file: current })
@@ -140,9 +201,12 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
         <span className="ml-2 whitespace-nowrap text-xs text-[#575853]">
           {formatByteSize(file.size)}
         </span>
+        {isHtmlIntroduction(file, index) && file.size > MAX_HTML_INTRODUCTION_BYTES && (
+          <span className="block text-xs text-[#575853]">{HTML_INTRODUCTION_DOWNLOAD_NOTICE}</span>
+        )}
       </span>
       <span className="flex shrink-0 items-center gap-3">
-        {canPreview(file) ? (
+        {canPreview(file, index) ? (
           <button
             type="button"
             className={control}
@@ -152,7 +216,21 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
             Preview
           </button>
         ) : null}
-        {'base' in source ? (
+        {isHtmlIntroduction(file, index) ? (
+          <VerifiedAttachmentDownload
+            key={file.sha256}
+            name={file.name}
+            label={`Download ${file.name}`}
+            className={control}
+            read={async (signal) =>
+              'base' in source
+                ? downloadVerifiedAttachmentBlob(source.base, file, signal)
+                : source.files[file.id]
+            }
+          >
+            Download
+          </VerifiedAttachmentDownload>
+        ) : 'base' in source ? (
           <a
             className={control}
             href={attachmentUrl(source.base, file.name)}
@@ -186,8 +264,11 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
           aria-controls={panelId}
           className="flex w-full items-center gap-2 rounded-xl p-4 text-left text-sm font-medium text-[#22231f] focus-visible:outline-2 focus-visible:outline-offset-2"
           onClick={() => {
+            if (open && preview && isHtmlIntroduction(preview.file, index)) {
+              previewRequest.current?.abort()
+              setPreview(undefined)
+            }
             setOpen(!open)
-            if (!open && !index && !indexFailed) void requestIndex()
           }}
         >
           <Paperclip className="size-4" aria-hidden="true" />
@@ -256,14 +337,21 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
                     <p role="alert">
                       Could not verify or read this attachment. Try opening it again.
                     </p>
-                  ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
-                    <AttachmentMarkdown
+                  ) : isHtmlIntroduction(preview.file, index) ? (
+                    <AttachmentHtmlPreview
+                      key={`${preview.file.id}:${preview.file.sha256}`}
+                      file={preview.file}
                       index={index}
+                      slug={slug}
                       text={preview.text}
-                      onFile={(file) => {
-                        if (canPreview(file)) void show(file)
-                        else download(file)
-                      }}
+                      readImage={readNoteImage}
+                    />
+                  ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
+                    <AttachmentNote
+                      index={index}
+                      slug={slug}
+                      text={preview.text}
+                      readImage={readNoteImage}
                     />
                   ) : (
                     <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">
@@ -276,7 +364,7 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
           ) : indexFailed ? (
             <div role="alert">
               Could not load attachments.{' '}
-              <button type="button" className={control} onClick={() => void requestIndex(true)}>
+              <button type="button" className={control} onClick={() => void retryIndex()}>
                 Retry
               </button>
             </div>
@@ -289,19 +377,29 @@ function AttachmentList({ source, onRemoved }: { source: Source; onRemoved?: () 
   )
 }
 
-function ExtractedAttachments({ source }: { source: ExtractedSource }) {
-  const [state, setState] = useState<CdnSource | 'error' | null>(null)
+function ExtractedAttachments({ slug, source }: { slug: string; source: ExtractedSource }) {
+  const [state, setState] = useState<
+    { source: CdnSource; index?: AttachmentIndex } | 'error' | null
+  >(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
-    discoverReplayAttachments(source, controller.signal, attempt > 0).then(
-      (source) => {
-        if (!controller.signal.aborted) setState(source)
-      },
-      () => {
-        if (!controller.signal.aborted) setState('error')
+    const { signal } = controller
+    const refresh = attempt > 0
+    void (async () => {
+      let current: CdnSource | null = null
+      try {
+        current = await discoverReplayAttachments(source, signal, refresh)
+        if (!current) {
+          if (!signal.aborted) setState(null)
+          return
+        }
+        const index = await loadAttachmentIndex(current, signal, refresh)
+        if (!signal.aborted) setState(index ? { source: current, index } : null)
+      } catch {
+        if (!signal.aborted) setState(current ? { source: current } : 'error')
       }
-    )
+    })()
     return () => controller.abort()
   }, [source, attempt])
   if (state === 'error')
@@ -313,12 +411,19 @@ function ExtractedAttachments({ source }: { source: ExtractedSource }) {
         </button>
       </div>
     )
-  return state ? <AttachmentList source={state} onRemoved={() => setState(null)} /> : null
+  return state ? (
+    <AttachmentList
+      slug={slug}
+      source={state.source}
+      initialIndex={state.index}
+      onRemoved={() => setState(null)}
+    />
+  ) : null
 }
 
-export function ReplayAttachments({ source }: { source: AttachmentSource }) {
+export function ReplayAttachments({ slug, source }: { slug: string; source: AttachmentSource }) {
   return 'index' in source ? (
-    <AttachmentList source={source} />
+    <AttachmentList slug={slug} source={source} />
   ) : (
     <ExtractedAttachments
       key={JSON.stringify([
@@ -326,6 +431,7 @@ export function ReplayAttachments({ source }: { source: AttachmentSource }) {
         source.identity.projectId,
         source.identity.sessionId
       ])}
+      slug={slug}
       source={source}
     />
   )

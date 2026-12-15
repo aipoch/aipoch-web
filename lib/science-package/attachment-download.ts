@@ -8,7 +8,8 @@ import {
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
   isAttachmentIdentity,
-  parseAttachmentIndex
+  parseAttachmentIndex,
+  visibleAttachmentIndex
 } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
 import { readJsonStream } from './json-stream'
@@ -17,6 +18,9 @@ import { Sha256 } from './sha256'
 export { assertSameAttachmentSession } from './attachment-index'
 
 export const MAX_ATTACHMENT_PREVIEW_BYTES = 2 * 1024 ** 2
+export const MAX_HTML_INTRODUCTION_BYTES = 8 * 1024 ** 2
+export const HTML_INTRODUCTION_DOWNLOAD_NOTICE =
+  'This HTML introduction exceeds the 8 MiB preview limit. Download it to view it.'
 export const MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES = 16 * 1024 ** 2
 
 const readJson = async (response: Response, limit: number) => {
@@ -106,7 +110,7 @@ export async function loadAttachmentIndex(
   )
   const index = parseAttachmentIndex(await readJson(response, 128 * 1024 ** 2), source.features)
   assertSameAttachmentSession(index, source.identity)
-  return index
+  return visibleAttachmentIndex(index)
 }
 
 export class AttachmentMismatch extends Error {
@@ -123,8 +127,8 @@ export async function refreshAttachmentIndex(
   const latest = await discoverAttachments(source.extractedBaseUrl, signal, true)
   if (!latest) return null
   assertSameAttachmentSession(latest.identity, source.identity)
+  assertSameAttachmentSession(latest.identity, previous)
   const index = await loadAttachmentIndex(latest, signal, true)
-  assertSameAttachmentSession(index, previous)
   return { source: latest, index }
 }
 
@@ -140,7 +144,11 @@ export async function downloadAttachmentArchive(info: UseCasePackage, signal: Ab
     () => {},
     signal
   )
-  return (await readVerifiedPackage(archive, signal)).attachments
+  const { attachments, manifest } = await readVerifiedPackage(archive, signal)
+  const identity = manifest.requiredFeatures?.includes(ATTACHMENT_FEATURE)
+    ? { projectId: manifest.source.projectId, sessionId: manifest.source.sessionId }
+    : undefined
+  return { attachments, identity }
 }
 
 export async function previewAttachmentBlob(
@@ -151,6 +159,15 @@ export async function previewAttachmentBlob(
 ) {
   if (file.size > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
     throw new Error('Attachment is too large to preview.')
+  return downloadVerifiedAttachmentBlob(base, file, signal, refresh)
+}
+
+export async function downloadVerifiedAttachmentBlob(
+  base: string,
+  file: AttachmentFile,
+  signal: AbortSignal,
+  refresh = false
+) {
   await waitForBrowserMock()
   const response = await fetchReplayResponse(
     attachmentUrl(base, file.name),
@@ -183,6 +200,13 @@ export async function previewAttachmentBlob(
   signal.throwIfAborted()
   if (size !== file.size || hash.hex() !== file.sha256) throw new AttachmentMismatch()
   return blob
+}
+
+export async function readHtmlIntroduction(blob: Blob, signal: AbortSignal) {
+  if (blob.size > MAX_HTML_INTRODUCTION_BYTES) throw new Error(HTML_INTRODUCTION_DOWNLOAD_NOTICE)
+  const bytes = await blob.arrayBuffer()
+  signal.throwIfAborted()
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 }
 
 export async function previewAttachmentText(

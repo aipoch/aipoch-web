@@ -1,113 +1,93 @@
 'use client'
 
-import { createContext, type ReactNode, useContext } from 'react'
+import type { Element, Root } from 'hast'
+import type { ComponentProps, ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
+import rehypeSlug from 'rehype-slug'
 import remarkGfm from 'remark-gfm'
-import {
-  type AttachmentFile,
-  type AttachmentIndex,
-  PACKAGE_NOTE_FILENAME
-} from '@/lib/science-package/attachment-index'
+import { MAX_NOTE_DEPTH, MAX_NOTE_NODES, NOTE_TRUNCATED } from './attachment-note-limits'
 
-const InsideLink = createContext(false)
+export type AnchorAppearance = Pick<
+  ComponentProps<'a'>,
+  'id' | 'style' | 'className' | 'aria-describedby' | 'aria-label'
+>
 
-function MarkdownImageLabel({ label, link }: { label: string; link: () => ReactNode }) {
-  return useContext(InsideLink) ? label : link()
+function normalizeGeneratedId(id: string) {
+  try {
+    // GFM encodes non-ASCII footnote IDs before matching them with fragment links.
+    return decodeURIComponent(id).normalize('NFC')
+  } catch {
+    return id.normalize('NFC')
+  }
+}
+
+function prepareNoteTree(anchorPrefix: string) {
+  return (root: Root) => {
+    let remaining = MAX_NOTE_NODES
+    let truncated = false
+    function trim(parent: Root | Element, depth: number) {
+      let kept = 0
+      while (kept < parent.children.length && remaining > 0 && depth < MAX_NOTE_DEPTH) {
+        const child = parent.children[kept++]
+        remaining--
+        if (child.type === 'element') {
+          const { properties } = child
+          if (typeof properties.id === 'string')
+            properties.id = anchorPrefix + normalizeGeneratedId(properties.id)
+          if (Array.isArray(properties.ariaDescribedBy))
+            properties.ariaDescribedBy = properties.ariaDescribedBy.map((id) => anchorPrefix + id)
+          trim(child, depth + 1)
+        }
+      }
+      if (kept < parent.children.length) {
+        parent.children.length = kept
+        truncated = true
+      }
+    }
+    trim(root, 0)
+    if (truncated) root.children.push({ type: 'text', value: NOTE_TRUNCATED })
+  }
 }
 
 export function AttachmentMarkdown({
   text,
-  index,
-  onFile
+  anchorPrefix,
+  link,
+  image
 }: {
   text: string
-  index: AttachmentIndex
-  onFile: (file: AttachmentFile) => void
+  anchorPrefix: string
+  link: (href: string | undefined, children: ReactNode, appearance?: AnchorAppearance) => ReactNode
+  image: (src: string | undefined, alt?: string) => ReactNode
 }) {
-  const resolve = (href?: string) => {
-    if (href && /^https:\/\//i.test(href)) {
-      try {
-        const external = new URL(href)
-        if (!external.username && !external.password) return { url: external.href }
-      } catch {
-        return {}
-      }
-      return {}
-    }
-    if (!href || /[?#\\]/u.test(href)) return {}
-    const segments = href.replace(/^\.\//, '').split('/')
-    try {
-      if (segments.length === 1) {
-        const name = decodeURIComponent(segments[0]).normalize('NFC')
-        if (name === PACKAGE_NOTE_FILENAME) return {}
-        return { file: index.files.find((file) => file.name === name) }
-      }
-      if (segments.length === 3 && segments[0] === '.resources') {
-        const [, kind, encodedId] = segments
-        const id = decodeURIComponent(encodedId)
-        const file = index.files.find(
-          ({ resource }) => resource?.kind === kind && resource.id === id
-        )
-        if (file) return { file }
-        const reference = index.resourceReferences?.find(
-          (ref) => ref.kind === kind && ref.id === id
-        )
-        return { reference }
-      }
-      return {}
-    } catch {
-      return {}
-    }
-  }
-  const link = (href: string | undefined, children: ReactNode) => {
-    const target = resolve(href)
-    if (target.url)
-      return (
-        <a href={target.url} target="_blank" rel="noreferrer">
-          <InsideLink.Provider value>{children}</InsideLink.Provider>
-        </a>
-      )
-    if (target.reference)
-      return (
-        <span>
-          <InsideLink.Provider value>{children}</InsideLink.Provider>{' '}
-          <small>(Reference only)</small>
-        </span>
-      )
-    const file = target.file
-    return file ? (
-      <button
-        type="button"
-        className="rounded text-sm font-medium underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2"
-        onClick={() => onFile(file)}
-      >
-        <InsideLink.Provider value>{children}</InsideLink.Provider>
-      </button>
-    ) : (
-      children
-    )
-  }
   return (
-    <div className="prose prose-sm max-w-none break-words">
-      <ReactMarkdown
-        skipHtml
-        remarkPlugins={[remarkGfm]}
-        urlTransform={(href) => {
-          const target = resolve(href)
-          return target.url || target.file || target.reference ? href : ''
-        }}
-        components={{
-          a: ({ href, children }) => link(href, children),
-          img: ({ src, alt }) => (
-            <MarkdownImageLabel
-              label={alt || 'Image'}
-              link={() => link(typeof src === 'string' ? src : undefined, alt || 'Image')}
-            />
-          )
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
+    <ReactMarkdown
+      skipHtml
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={[
+        [prepareNoteTree, anchorPrefix],
+        [rehypeSlug, { prefix: anchorPrefix }]
+      ]}
+      urlTransform={(value, key) => (key === 'href' || key === 'src' ? value : '')}
+      components={{
+        a: ({
+          href,
+          children,
+          id,
+          className,
+          'aria-describedby': description,
+          'aria-label': label
+        }) =>
+          link(href, children, {
+            id,
+            className,
+            'aria-describedby': description,
+            'aria-label': label
+          }),
+        img: ({ src, alt }) => image(typeof src === 'string' ? src : undefined, alt)
+      }}
+    >
+      {text}
+    </ReactMarkdown>
   )
 }

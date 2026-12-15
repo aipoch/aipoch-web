@@ -210,7 +210,7 @@ test('refresh keeps the same attachment ID even across renames and rejects anoth
   try {
     fetch.mockResolvedValueOnce(manifest()).mockResolvedValueOnce(Response.json(next))
     const current = await refreshAttachmentIndex(source, index, signal)
-    expect(current?.index.files.find(({ id }) => id === file.id)).toEqual(renamed)
+    expect(current?.index?.files.find(({ id }) => id === file.id)).toEqual(renamed)
     expect(fetch.mock.calls.map((call) => call[1]?.cache)).toEqual(['reload', 'reload'])
 
     fetch
@@ -240,8 +240,12 @@ test('explicit archive fallback verifies published archive size, digest, and att
     downloadAttachmentArchive(expected, signal)
   try {
     const result = await read()
-    expect(result?.index.files.find(({ name }) => name === 'introduction.md')).toMatchObject({
-      categoryId: null
+    expect(
+      result.attachments?.index.files.find(({ name }) => name === 'introduction.md')
+    ).toMatchObject({ categoryId: null })
+    expect(result.identity).toMatchObject({
+      projectId: result.attachments?.index.projectId,
+      sessionId: result.attachments?.index.sessionId
     })
     expect(fetch.mock.calls[0][0]).toBe(info.importUrl)
     fetch.mockResolvedValue(new Response(archive))

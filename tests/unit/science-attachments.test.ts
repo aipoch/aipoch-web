@@ -12,9 +12,12 @@ import {
   type AttachmentFile,
   parseAttachmentIndex
 } from '../../lib/science-package/attachment-index'
-import { readVerifiedPackage } from '../../lib/science-package/parse'
-import { scienceAttachmentSample } from '../../mocks/fixtures/science-attachments'
-import { packScience } from '../../mocks/fixtures/science-package'
+import { parsePackage, readVerifiedPackage } from '../../lib/science-package/parse'
+import {
+  readScienceFixture,
+  scienceAttachmentSample
+} from '../../mocks/fixtures/science-attachments'
+import { digest, packScience } from '../../mocks/fixtures/science-package'
 
 const sample = new URL('../../mocks/fixtures/science-attachments/v1.science', import.meta.url)
 const attachmentPath = 'attachment/测量 #1 50%.csv'
@@ -108,6 +111,7 @@ test('discovers a current extracted package and reads its index and flat payload
     expect(fetch).toHaveBeenCalledTimes(1)
     const parsed = await loadAttachmentIndex(source, signal)
     expect(parsed).toEqual(index)
+    if (!parsed) throw new Error('Expected a visible attachment index')
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(await previewAttachmentText(source.base, parsed.files[1], signal)).toBe(
       payload.toString()
@@ -492,5 +496,114 @@ test('replays attachments alongside inventory-backed film and log evidence', asy
     manifest.requiredFeatures.push(unsupported)
     await expect(read()).rejects.toThrow(`Unsupported required feature: ${unsupported}`)
     manifest.requiredFeatures.pop()
+  }
+})
+
+test('selects a single introduction from the verified archive index', async () => {
+  const sample = await scienceAttachmentSample(1)
+  const source = Object.fromEntries(sample.files)
+  const index = JSON.parse(source['attachment/attachment.json'].toString())
+  const note = index.files.find((file: { name: string }) => file.name === 'introduction.md')
+  index.files.push({ ...note, id: 'att_html', name: 'introduction.html', mimeType: 'text/html' })
+  source['attachment/introduction.html'] = source['attachment/introduction.md']
+  for (const format of [undefined, 'md', 'html']) {
+    index.introductionFormat = format
+    source['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+    const { attachments } = await readVerifiedPackage(new Blob([packScience(source) as BlobPart]))
+    expect(
+      attachments?.index.files.filter((f) => f.name.startsWith('introduction.')).map((f) => f.name)
+    ).toEqual([`introduction.${format ?? 'md'}`])
+    expect(Boolean(attachments?.files.att_html)).toBe(format === 'html')
+  }
+  for (const format of ['mixed', null]) {
+    expect(() =>
+      parseAttachmentIndex({ ...index, introductionFormat: format }, attachmentFeatures)
+    ).toThrow()
+  }
+})
+
+test('verifies the inactive legacy HTML entry before omitting the empty Replay attachment list', async () => {
+  const fixture = new URL(
+    '../../mocks/fixtures/science-detail-attachments/legacy-html.science',
+    import.meta.url
+  )
+  const { files, bytes } = await readScienceFixture(fixture)
+  const archive = new Blob([bytes])
+  const { attachments } = await readVerifiedPackage(archive)
+  expect(attachments).toBeUndefined()
+  expect((await parsePackage(archive, 'legacy-html')).session.attachments).toBeUndefined()
+
+  const path = 'attachment/introduction.html'
+  const original = files.get(path)
+  if (!original) throw new Error(`Missing fixture entry: ${path}`)
+  const damaged = Buffer.from(original)
+  damaged[0] ^= 1
+  const repack = (changes: Record<string, Uint8Array>) =>
+    new Blob([packScience({ ...Object.fromEntries(files), ...changes }) as BlobPart])
+  await expect(readVerifiedPackage(repack({ [path]: damaged }))).rejects.toThrow(
+    `Attachment verification failed: ${path}`
+  )
+
+  const session = files.get('session.json')
+  const originalManifest = files.get('manifest.json')
+  if (!session || !originalManifest) throw new Error('Fixture is missing package metadata')
+  const manifest = JSON.parse(originalManifest.toString())
+  const scopedSession = JSON.parse(session.toString())
+  scopedSession.session.projectId = 'other-project'
+  const sessionBytes = Buffer.from(JSON.stringify(scopedSession))
+  await expect(readVerifiedPackage(repack({ 'session.json': sessionBytes }))).rejects.toThrow(
+    'Package inventory verification failed: session.json'
+  )
+
+  const inventoryEntry = manifest.inventory.find(
+    ({ path }: { path: string }) => path === 'session.json'
+  )
+  inventoryEntry.sizeBytes = sessionBytes.length
+  inventoryEntry.checksum = digest(sessionBytes)
+  await expect(
+    readVerifiedPackage(
+      repack({
+        'session.json': sessionBytes,
+        'manifest.json': Buffer.from(JSON.stringify(manifest))
+      })
+    )
+  ).rejects.toThrow('Package source identity mismatch.')
+})
+
+test('omits a verified empty legacy HTML CDN index and retains genuine resource references', async () => {
+  const fixture = new URL(
+    '../../mocks/fixtures/science-detail-attachments/legacy-html.science',
+    import.meta.url
+  )
+  const { files } = await readScienceFixture(fixture)
+  const rawManifest = files.get('manifest.json')
+  const rawIndex = files.get('attachment/attachment.json')
+  if (!rawManifest || !rawIndex) throw new Error('Fixture is missing attachment metadata')
+  const manifest = JSON.parse(rawManifest.toString())
+  const index = JSON.parse(rawIndex.toString())
+  const fetch = spyOn(globalThis, 'fetch')
+  try {
+    const signal = new AbortController().signal
+    const base = 'https://example.test/legacy/extracted/'
+    fetch.mockResolvedValueOnce(Response.json(manifest))
+    const source = await discoverAttachments(base, signal)
+    if (!source) throw new Error('Expected the legacy attachment feature')
+
+    fetch.mockResolvedValueOnce(Response.json(index))
+    expect(await loadAttachmentIndex(source, signal)).toBeUndefined()
+
+    fetch.mockResolvedValueOnce(Response.json({ ...index, sessionId: 'other-session' }))
+    await expect(loadAttachmentIndex(source, signal)).rejects.toThrow('different session')
+
+    const resourceReferences = [{ kind: 'skill', id: 'test', name: 'Test skill' }]
+    const referenced = { ...index, resourceReferences }
+    fetch.mockResolvedValueOnce(Response.json(referenced))
+    const withResources = { ...source, features: [...source.features, 'attachment-resources-v1'] }
+    expect(await loadAttachmentIndex(withResources, signal)).toEqual({
+      ...referenced,
+      files: []
+    })
+  } finally {
+    fetch.mockRestore()
   }
 })

@@ -6,6 +6,7 @@ import { Toolbar } from 'radix-ui'
 import {
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useRef,
@@ -21,28 +22,39 @@ import {
   attachmentUrl,
   checkAttachmentDiscovery,
   downloadAttachmentArchive,
+  downloadVerifiedAttachmentBlob,
+  HTML_INTRODUCTION_DOWNLOAD_NOTICE,
   loadAttachmentIndex,
   MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES,
   MAX_ATTACHMENT_PREVIEW_BYTES,
+  MAX_HTML_INTRODUCTION_BYTES,
   previewAttachmentBlob,
+  readHtmlIntroduction,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
-import type {
-  AttachmentFile,
-  AttachmentIndex,
-  ReplayAttachments
+import {
+  type AttachmentFile,
+  type AttachmentIndex,
+  isHtmlIntroduction,
+  type ReplayAttachments
 } from '@/lib/science-package/attachment-index'
 import type { UseCasePackage } from '@/lib/use-case-types'
 import { formatByteSize } from './artifact-preview'
 import { attachmentFolderLabel, attachmentNote } from './attachment-presentation'
+import { attachmentRasterMimeType } from './attachment-raster'
 import styles from './case-detail-attachments.module.css'
 import { extensionOf, type PreviewKind, previewKindFor } from './preview-kind'
 import { ResizableAttachmentList } from './resizable-attachment-list'
+import { VerifiedAttachmentDownload } from './verified-attachment-download'
 
 const PreviewLoading = () => <p role="status">Loading preview…</p>
 
-const AttachmentMarkdown = dynamic(
-  () => import('./attachment-markdown').then((module) => module.AttachmentMarkdown),
+const AttachmentNote = dynamic(
+  () => import('./attachment-note').then((module) => module.AttachmentNote),
+  { ssr: false, loading: PreviewLoading }
+)
+const AttachmentHtmlPreview = dynamic(
+  () => import('./attachment-html-preview').then((module) => module.AttachmentHtmlPreview),
   { ssr: false, loading: PreviewLoading }
 )
 const FileTextContent = dynamic(
@@ -57,7 +69,8 @@ const FileImageContent = dynamic(
 type Discovery = Awaited<ReturnType<typeof checkAttachmentDiscovery>>
 type ExtractedSource = Exclude<Discovery, 'missing' | null>
 type ArchiveListing = Extract<ReplayAttachments, { index: AttachmentIndex }>
-type Listing = { source: ExtractedSource; index: AttachmentIndex } | ArchiveListing
+type ExtractedListing = { source: ExtractedSource; index: AttachmentIndex }
+type Listing = ExtractedListing | ArchiveListing
 
 type Panel =
   | { status: 'list-loading' | 'empty' }
@@ -68,31 +81,23 @@ type Panel =
   | { status: 'image'; file: AttachmentFile; blob: Blob; mimeType: string }
   | { status: 'image-error'; file: AttachmentFile; blob: Blob }
 
-type AttachmentTextKind = Exclude<PreviewKind, 'image' | 'pdf'>
+type AttachmentTextKind = Exclude<PreviewKind, 'image' | 'pdf'> | 'html'
 type AttachmentPreview = { kind: AttachmentTextKind } | { kind: 'image'; mimeType: string }
-
-const rasterMimeTypes: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  avif: 'image/avif',
-  bmp: 'image/bmp'
-}
 
 const resourceKinds = { skill: 'Skills', connector: 'Connectors', specialist: 'Specialists' }
 const resourceType = { skill: 'Skill', connector: 'Connector', specialist: 'Specialist' }
 
-function previewFor(file: AttachmentFile): AttachmentPreview | undefined {
+function previewFor(file: AttachmentFile, index?: AttachmentIndex): AttachmentPreview | undefined {
   if (file.resource) return
   // The preview classifier also accepts URL paths. Encode the raw index filename first.
   const name = encodeURIComponent(file.name)
   const extension = extensionOf(name)
-  const mimeType = rasterMimeTypes[extension]
+  const mimeType = attachmentRasterMimeType(file.name)
   if (typeof mimeType === 'string')
     return file.size <= MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES ? { kind: 'image', mimeType } : undefined
 
+  if (isHtmlIntroduction(file, index))
+    return file.size <= MAX_HTML_INTRODUCTION_BYTES ? { kind: 'html' } : undefined
   if (file.size > MAX_ATTACHMENT_PREVIEW_BYTES) return
   const kind =
     extension === 'tsv' ? 'text' : (previewKindFor(name) ?? previewKindFor(name, file.mimeType))
@@ -178,10 +183,12 @@ const subscribeDesktop = (notify: () => void) => {
 }
 
 function DetailAttachmentPanel({
+  slug,
   packageInfo,
   extractedBaseUrl,
   children
 }: {
+  slug: string
   packageInfo: UseCasePackage
   extractedBaseUrl?: string
   children: ReactNode
@@ -192,6 +199,7 @@ function DetailAttachmentPanel({
   const previewHeading = useRef<HTMLHeadingElement>(null)
   const request = useRef<AbortController | null>(null)
   const acceptedIndex = useRef<AttachmentIndex>(undefined)
+  const initialListing = useRef<ExtractedListing>(undefined)
   const [discovery, setDiscovery] = useState<Discovery | 'error' | undefined>(
     extractedBaseUrl ? undefined : 'missing'
   )
@@ -203,18 +211,36 @@ function DetailAttachmentPanel({
   })
   const [panel, setPanel] = useState<Panel>()
   const file = panel && 'file' in panel ? panel.file : undefined
+  const readNoteImage = useCallback(
+    async (file: AttachmentFile, signal: AbortSignal) => {
+      if (listing && 'source' in listing)
+        return previewAttachmentBlob(listing.source.base, file, signal)
+      const blob = listing?.files[file.id]
+      if (!blob) throw new Error('The verified package is missing this image.')
+      return blob
+    },
+    [listing]
+  )
 
   useEffect(() => {
     if (!extractedBaseUrl) return
     const controller = new AbortController()
-    checkAttachmentDiscovery(extractedBaseUrl, controller.signal).then(
-      (source) => {
-        if (!controller.signal.aborted) setDiscovery(source)
-      },
-      () => {
-        if (!controller.signal.aborted) setDiscovery('error')
+    const { signal } = controller
+    void (async () => {
+      let source: Discovery | 'error' = 'error'
+      try {
+        source = await checkAttachmentDiscovery(extractedBaseUrl, signal)
+        if (source && source !== 'missing') {
+          const index = await loadAttachmentIndex(source, signal)
+          signal.throwIfAborted()
+          if (index) initialListing.current = { source, index }
+          else source = null
+        }
+      } catch {
+        if (!signal.aborted) setPanel({ status: 'list-error' })
       }
-    )
+      if (!signal.aborted) setDiscovery(source)
+    })()
     return () => controller.abort()
   }, [extractedBaseUrl])
 
@@ -239,7 +265,7 @@ function DetailAttachmentPanel({
 
     const read = async (refresh: boolean) => {
       signal.throwIfAborted()
-      const preview = previewFor(currentFile)
+      const preview = previewFor(currentFile, currentListing.index)
       if (!preview) {
         setPanel({ status: 'download-only', file: currentFile })
         return
@@ -252,7 +278,8 @@ function DetailAttachmentPanel({
       if (preview.kind === 'image') {
         setPanel({ status: 'image', file: currentFile, blob, mimeType: preview.mimeType })
       } else {
-        const text = await blob.text()
+        const text =
+          preview.kind === 'html' ? await readHtmlIntroduction(blob, signal) : await blob.text()
         signal.throwIfAborted()
         setPanel({ status: 'text', file: currentFile, blob, kind: preview.kind, text })
       }
@@ -281,10 +308,14 @@ function DetailAttachmentPanel({
         setPanel({ status: 'empty' })
         return false
       }
-      currentListing = refreshed
+      if (!refreshed.index) {
+        hideEmptyListing()
+        return false
+      }
+      currentListing = { source: refreshed.source, index: refreshed.index }
       acceptedIndex.current = refreshed.index
       setDiscovery(refreshed.source)
-      setListing(refreshed)
+      setListing(currentListing)
       // A file can be renamed during a refresh. The same filename can also be reused by a new ID.
       const replacement = refreshed.index.files.find(({ id }) => id === currentFile.id)
       if (!replacement) {
@@ -317,6 +348,14 @@ function DetailAttachmentPanel({
     })
   }
 
+  const hideEmptyListing = () => {
+    setDiscovery(null)
+    setListing(undefined)
+    setPanel(undefined)
+    setHistory({ ids: [], position: -1 })
+    setExpanded(false)
+  }
+
   const showListing = async (
     next: Listing,
     signal: AbortSignal,
@@ -343,6 +382,12 @@ function DetailAttachmentPanel({
     setListing(undefined)
     setPanel({ status: 'list-loading' })
     try {
+      const initial = initialListing.current
+      initialListing.current = undefined
+      if (!refresh && initial) {
+        await showListing(initial, signal)
+        return
+      }
       const source =
         refresh || !discovery || discovery === 'error' || discovery === 'missing'
           ? await checkAttachmentDiscovery(extractedBaseUrl, signal, refresh)
@@ -357,7 +402,8 @@ function DetailAttachmentPanel({
       }
       const index = await loadAttachmentIndex(source, signal, refresh)
       signal.throwIfAborted()
-      await showListing({ source, index }, signal, file)
+      if (index) await showListing({ source, index }, signal, file)
+      else hideEmptyListing()
     } catch {
       if (!signal.aborted) setPanel({ status: 'list-error', file })
     }
@@ -368,17 +414,24 @@ function DetailAttachmentPanel({
     const signal = beginRequest()
     setPanel({ status: 'archive-loading', file })
     try {
-      const archive = await downloadAttachmentArchive(packageInfo, signal)
+      const { attachments, identity } = await downloadAttachmentArchive(packageInfo, signal)
       signal.throwIfAborted()
-      if (!archive) {
+      if (identity) {
+        if (discovery && typeof discovery !== 'string')
+          assertSameAttachmentSession(identity, discovery.identity)
+        assertSameAttachmentSession(identity, acceptedIndex.current)
+      }
+      if (attachments) {
+        await showListing(attachments, signal, file)
+      } else if (identity) {
+        hideEmptyListing()
+      } else {
         if (acceptedIndex.current || (discovery && typeof discovery !== 'string'))
           throw new Error('The verified package has no attachment index.')
         setDiscovery(null)
         setListing(undefined)
         setPanel({ status: 'empty' })
-        return
       }
-      await showListing(archive, signal, file)
     } catch (error) {
       if (!signal.aborted)
         setPanel({
@@ -456,7 +509,7 @@ function DetailAttachmentPanel({
   let downloadSource: Blob | string | undefined
   if (currentFile && listing && panel) {
     if ('blob' in panel) downloadSource = panel.blob
-    else if (panel.status === 'download-only')
+    else if (panel.status === 'download-only' && !isHtmlIntroduction(currentFile, listing.index))
       downloadSource =
         'source' in listing
           ? attachmentUrl(listing.source.base, currentFile.name)
@@ -478,7 +531,7 @@ function DetailAttachmentPanel({
     if (!panel)
       return (
         <p>
-          {listing?.index.files.length === 0
+          {listing?.index.files.length === 0 && listing.index.resourceReferences?.length
             ? 'This package lists reference-only resources.'
             : 'Select a file to preview or download.'}
         </p>
@@ -545,6 +598,25 @@ function DetailAttachmentPanel({
           </>
         )
       case 'download-only':
+        if (listing && isHtmlIntroduction(panel.file, listing.index))
+          return (
+            <>
+              <p>{HTML_INTRODUCTION_DOWNLOAD_NOTICE}</p>
+              <VerifiedAttachmentDownload
+                key={panel.file.sha256}
+                name={panel.file.name}
+                className={styles.control}
+                label={`Download ${panel.file.name}`}
+                read={async (signal) =>
+                  'source' in listing
+                    ? downloadVerifiedAttachmentBlob(listing.source.base, panel.file, signal)
+                    : listing.files[panel.file.id]
+                }
+              >
+                Download
+              </VerifiedAttachmentDownload>
+            </>
+          )
         return <p>This file cannot be previewed here. Download it to view it.</p>
       case 'image-error':
         return <p role="alert">This image could not be displayed. Download it to view it.</p>
@@ -563,14 +635,28 @@ function DetailAttachmentPanel({
           />
         )
       case 'text':
-        return panel.kind === 'markdown' && listing ? (
-          <div className={styles.markdown}>
-            <AttachmentMarkdown
+        if (panel.kind === 'html')
+          return listing ? (
+            <AttachmentHtmlPreview
+              key={`${panel.file.id}:${panel.file.sha256}`}
+              file={panel.file}
               index={listing.index}
+              slug={slug}
               text={panel.text}
-              onFile={(file) => select(file, true)}
+              readImage={readNoteImage}
             />
-          </div>
+          ) : null
+        return panel.kind === 'markdown' ? (
+          listing ? (
+            <div className={styles.markdown}>
+              <AttachmentNote
+                index={listing.index}
+                slug={slug}
+                text={panel.text}
+                readImage={readNoteImage}
+              />
+            </div>
+          ) : null
         ) : (
           <FileTextContent kind={panel.kind} name={panel.file.name} text={panel.text} />
         )
@@ -605,7 +691,7 @@ function DetailAttachmentPanel({
           }
           setExpanded(true)
           if (typeof discovery === 'string') setPanel({ status: 'list-error' })
-          else void loadList()
+          else if (panel?.status !== 'list-error') void loadList()
         }}
       >
         <Paperclip className={styles.clip} size={17} aria-hidden="true" />
@@ -760,10 +846,12 @@ function DetailAttachmentPanel({
 }
 
 export function CaseDetailAttachments({
+  slug,
   packageInfo,
   extractedBaseUrl = packageInfo.extractedBaseUrl,
   children
 }: {
+  slug: string
   packageInfo: UseCasePackage
   extractedBaseUrl?: string
   children: ReactNode
@@ -777,6 +865,7 @@ export function CaseDetailAttachments({
         packageInfo.sha256,
         packageInfo.sizeBytes
       ])}
+      slug={slug}
       packageInfo={packageInfo}
       extractedBaseUrl={extractedBaseUrl}
     >

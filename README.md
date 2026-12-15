@@ -145,16 +145,26 @@ The catalog at `/open-science/usecases/manifest.json` defines each case. Replay
 loads from `<manifest directory>/<case name>/extracted/`.
 
 On the case detail page, expanding **Session package attachments** opens the
-author’s optional `introduction.md`. If the package has no introduction, the
+author’s optional introduction. Its attachment index selects `introduction.md` or
+`introduction.html` through `introductionFormat` (`md` or `html`). A missing field
+selects Markdown. If the package has no introduction, the
 panel selects the first previewable file in index order.
 
 When `extracted/manifest.json` declares the `attachment` feature, the detail
-page and replay load the file index on demand from
-`<manifest directory>/<case name>/attachment/attachment.json`. This JSON index
-lists filenames, categories, resource references, sizes, and SHA-256 digests.
-The publisher stores each file alongside the index, including `introduction.md`
-when present. Archive fallback reads the same index and files from the verified
-`.science` package. The open-science-usecases repository owns publication.
+page and Replay check the file index before showing the attachment entry. The
+index at `<manifest directory>/<case name>/attachment/attachment.json` lists
+filenames, categories, resource references, sizes, and SHA-256 digests. The
+entry is hidden if there are no files or resource references after selecting
+the introduction format. The publisher stores each file alongside the index,
+and Web fetches files as users open or download them. HTML introductions support
+inline CSS, JavaScript, SVG, and Canvas in a sandbox on case detail and Replay.
+Keep the UTF-8 document within 8 MiB. Larger introductions remain available as
+verified downloads. Use package attachments for large assets. Verified package
+images can appear inline, and users can open indexed attachment links in
+independently refreshable browser tabs. The sandbox blocks external subresource
+loads and gives the document no access to the host or CDN credentials. Archive
+fallback reads the same index and files from the verified `.science` package.
+The open-science-usecases repository owns publication.
 
 - **Gallery order:** The published manifest lists the newest cases first. The gallery preserves
   that order when filtering by category and revealing batches of six.

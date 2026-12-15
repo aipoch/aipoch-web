@@ -28,6 +28,7 @@
         "next-mdx-remote-client": "^2.1.7",
         "next-runtime-env": "^3.3.0",
         "nextjs-toploader": "^3.9.17",
+        "parse5": "7.3.0",
         "radix-ui": "^1.4.3",
         "react": "19.2.3",
         "react-day-picker": "^9.14.0",
