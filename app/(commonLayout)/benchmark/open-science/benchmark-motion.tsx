@@ -5,7 +5,6 @@ import { type ReactNode, useEffect, useRef } from 'react'
 const revealTargets = [
   '.hero-content > h1',
   '.hero-content > .tag',
-  '.byline',
   '.notice',
   '.hero-cta',
   '.col > .kicker',

@@ -178,7 +178,7 @@ export function ExecutionPanel() {
         </figcaption>
       </figure>
       <div className="col" id="tbs">
-        <span className="kicker">{'New · November 2026'}</span>
+        <span className="kicker">{'New'}</span>
         <h2>{'Terminal-Bench-Science: scientific workflows in the terminal'}</h2>
         <p>
           {

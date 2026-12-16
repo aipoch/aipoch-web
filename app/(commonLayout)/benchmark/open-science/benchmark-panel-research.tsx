@@ -67,7 +67,7 @@ export function ResearchPanel() {
   return (
     <>
       <div className="col" id="suite">
-        <span className="kicker">{'New · November 2026'}</span>
+        <span className="kicker">{'New'}</span>
         <h2>{'Paper-scale research: four agents, ten published studies'}</h2>
         <p>
           {

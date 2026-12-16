@@ -5,7 +5,7 @@ export function ReproductionPanel() {
   return (
     <>
       <div className="col" id="astabench-more">
-        <span className="kicker">{'New · November 2026'}</span>
+        <span className="kicker">{'New'}</span>
         <h2>{'AstaBench: from reading to running'}</h2>
         <p>
           {

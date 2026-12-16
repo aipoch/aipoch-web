@@ -56,7 +56,7 @@ export function RecordsTable({ kind }: { kind: 'litqa' | 'sqa' }) {
                   <td className="num">
                     {record.cost === undefined ? '—' : `$${record.cost.toFixed(3)}`}
                   </td>
-                  <td className="num">{record.date ?? '—'}</td>
+                  <td className="num">{record.group === 'aipoch' ? '—' : (record.date ?? '—')}</td>
                   <td>
                     {record.group === 'aipoch' ? (
                       'Local run'

@@ -3,7 +3,7 @@ import { commonLayoutLastModified } from '@/lib/common-layout-metadata'
 import { SITE_DOMAIN } from '@/lib/config'
 import { createPageMetadata } from '@/lib/page-metadata'
 
-export const OPEN_SCIENCE_BENCHMARK_LAST_MODIFIED = '2026-11-16'
+export const OPEN_SCIENCE_BENCHMARK_LAST_MODIFIED = '2026-12-16'
 const pageUrl = `${SITE_DOMAIN}/benchmark/open-science`
 const title = 'Open-Science Benchmarks: AstaBench, ASI-Bench and TB-Science · AIPOCH'
 const description =

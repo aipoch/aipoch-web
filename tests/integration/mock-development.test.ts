@@ -1885,7 +1885,7 @@ describe('mock development end to end', () => {
       ['/agent-skills/literature-review', '2026-10-20'],
       ['/blog', '2026-12-14'],
       ['/blog/release-notes', '2026-12-14'],
-      ['/benchmark/open-science', '2026-11-16'],
+      ['/benchmark/open-science', '2026-12-16'],
       ['/benchmark/medskillaudit', '2026-10-21']
     ]) {
       expect(sitemap).toContain(
