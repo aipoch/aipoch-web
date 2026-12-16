@@ -115,7 +115,7 @@ export const HomeDownload = () => {
   return (
     <div
       data-testid="home-platform-downloads"
-      className="mt-6 grid max-w-[807px] grid-cols-1 gap-4 sm:mt-8 sm:grid-cols-3"
+      className="mt-6 grid max-w-[807px] select-none grid-cols-1 gap-4 sm:mt-8 sm:grid-cols-3"
     >
       <a
         href={resolveHomepageDownloadHref(manifest, 'win-x64')}
