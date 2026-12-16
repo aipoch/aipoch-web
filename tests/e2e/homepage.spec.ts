@@ -336,6 +336,24 @@ test('uses a direct Windows download with macOS and Linux architecture menus', a
   expect(manifestRequestCount).toBe(1)
 })
 
+test('excludes download buttons and architecture options from text selection', async ({ page }) => {
+  const downloads = page.getByTestId('home-platform-downloads')
+  const hero = page.getByTestId('home-hero-content')
+  for (const platform of ['Linux', 'macOS']) {
+    const button = downloads.getByRole('button', { name: `Download ${platform}` })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-expanded', 'true')
+
+    const selectedText = await hero.evaluate((element) => {
+      const selection = window.getSelection()
+      selection?.selectAllChildren(element)
+      return selection?.toString()
+    })
+    expect(selectedText).toContain('Share selected research records')
+    expect(selectedText).not.toMatch(/Windows|macOS|Linux|DOWNLOAD|Apple Silicon|Intel|x64|ARM64/)
+  }
+})
+
 test('opens the macOS architecture menu on hover and closes after leaving it', async ({ page }) => {
   const downloads = page.getByTestId('home-platform-downloads')
   const macDownload = downloads.getByRole('button', { name: /Download macOS/i })

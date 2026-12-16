@@ -1880,7 +1880,7 @@ describe('mock development end to end', () => {
     const sitemap = await (await fetch(`${web}/sitemap.xml`)).text()
     expect(sitemap).toContain('/agent-skills/literature-review</loc>')
     for (const [path, date] of [
-      ['', '2026-11-03'],
+      ['', '2026-12-16'],
       ['/agent-skills/list', '2026-10-20'],
       ['/agent-skills/literature-review', '2026-10-20'],
       ['/blog', '2026-12-14'],
