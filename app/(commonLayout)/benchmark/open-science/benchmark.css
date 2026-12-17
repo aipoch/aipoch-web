@@ -131,19 +131,6 @@
   font-size: 18px;
   line-height: 1.7;
 }
-.science-benchmark .byline {
-  margin-top: 26px;
-  font-family: var(--font-mono), monospace;
-  font-size: 11px;
-  line-height: 20.9px;
-  letter-spacing: 0.66px;
-  text-transform: uppercase;
-  color: var(--bench-muted);
-}
-.science-benchmark :where(.byline) b {
-  color: #111;
-  font-weight: 500;
-}
 .science-benchmark .notice {
   margin: 34px auto 0;
   max-width: 1120px;

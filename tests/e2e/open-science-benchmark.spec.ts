@@ -96,6 +96,32 @@ test('renders the complete article, metadata, hero artwork, and score rings', as
   await expect(page.getByRole('heading', { name: 'How we ran the evaluation' })).toBeInViewport()
 })
 
+test('hides local evaluation dates while keeping public submission dates', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.locator('.notice summary strong')).toHaveText('How to read these results')
+  await expect(page.locator('.benchmark-hero')).not.toContainText('2026')
+  await expect(page.locator('.science-benchmark article')).not.toContainText(
+    /New · November|added in November|compiled on|23 Oct(?:ober)? 2026|(?:2|6|9) Nov 2026|attempts, 13 Nov|2026-10-23/
+  )
+  await openTab(page, 'literature')
+  const chart = page.locator('#ch-litqa')
+  await chart.getByRole('button', { name: 'Official test', exact: true }).click()
+  await chart.locator('.bar-row.me').click()
+  const tooltip = page.getByRole('tooltip')
+  await expect(tooltip).toContainText('Local run on official test split')
+  await expect(tooltip).not.toContainText(/Run:|Submitted:|2026-10-23/)
+  await page.keyboard.press('Escape')
+  await chart
+    .getByRole('button', { name: /Asta Paper Finder/ })
+    .first()
+    .click()
+  await expect(tooltip).toContainText('Submitted: 2025-08-07')
+  await page.keyboard.press('Escape')
+  await page.locator('#panel-literature details.records summary').first().click()
+  await expect(page.locator('#tbl-litqa tr.me td').nth(5)).toHaveText('—')
+  await expect(page.locator('#tbl-litqa')).toContainText('2025-08-07')
+})
+
 test('chart filters remain independent and preserve reference rows', async ({ page }, testInfo) => {
   await openTab(page, 'execution')
   await expandAll(page.locator('#ch-b1'))

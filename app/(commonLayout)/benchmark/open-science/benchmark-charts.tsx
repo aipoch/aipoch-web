@@ -141,11 +141,7 @@ function Detail({
         </div>
         <div>{sourceLabel(record)}</div>
         {record.cost !== undefined && <div>Cost per question: ${record.cost.toFixed(3)}</div>}
-        {record.date && (
-          <div>
-            {record.group === 'aipoch' ? 'Run' : 'Submitted'}: {record.date}
-          </div>
-        )}
+        {record.group !== 'aipoch' && record.date && <div>Submitted: {record.date}</div>}
         {extra && <div>{extra}</div>}
       </TooltipContent>
     </Tooltip>

@@ -26,7 +26,7 @@ export function MethodsPanel() {
                 <td>{'LitQA2 · official test'}</td>
                 <td>{'GPT-6 Astra, literature-retrieval agent'}</td>
                 <td>{'Official test, 75 questions'}</td>
-                <td>{'Local, 23 Oct 2026'}</td>
+                <td>{'Local'}</td>
                 <td>{'recall@30'}</td>
               </tr>
               <tr>
@@ -40,7 +40,7 @@ export function MethodsPanel() {
                 <td>{'LitQA2-FullText'}</td>
                 <td>{'DeepSeek Flash (deepseek-flash), Max'}</td>
                 <td>{'Official test, 75 questions'}</td>
-                <td>{'Local, 2 Nov 2026'}</td>
+                <td>{'Local'}</td>
                 <td>{'Accuracy, official score_litqa2'}</td>
               </tr>
               <tr>
@@ -61,14 +61,14 @@ export function MethodsPanel() {
                 <td>{'CORE-Bench-Hard'}</td>
                 <td>{'DeepSeek Flash (deepseek-flash), max'}</td>
                 <td>{'Official test, 37 tasks'}</td>
-                <td>{'Local with re-runs, 6 Nov 2026'}</td>
+                <td>{'Local with re-runs'}</td>
                 <td>{'Accuracy, official grader, 0 or 1 per task'}</td>
               </tr>
               <tr>
                 <td>{'DiscoveryBench'}</td>
                 <td>{'DeepSeek v4-flash, data-analysis specialist'}</td>
                 <td>{'Validation subset, 25 tasks'}</td>
-                <td>{'Local, 7 batches, 9 Nov 2026'}</td>
+                <td>{'Local, 7 batches'}</td>
                 <td>{'Hypothesis score 0–1, deepseek-v4-flash judge'}</td>
               </tr>
               <tr>
@@ -103,7 +103,7 @@ export function MethodsPanel() {
                 <td>{'Terminal-Bench-Science 0.1'}</td>
                 <td>{'GPT-6 Astra, max'}</td>
                 <td>{'70 tasks'}</td>
-                <td>{'210 local attempts, 13 Nov 2026'}</td>
+                <td>{'210 local attempts'}</td>
                 <td>{'Pass rate, task verifiers'}</td>
               </tr>
               <tr>
@@ -145,12 +145,12 @@ export function MethodsPanel() {
           <ol>
             <li id="n1">
               {
-                'All AIPOCH Open-Science scores are local evaluation results, compiled on 19 October 2026 (PaperFinding, ASI-Bench, LitQA2 validation), 26 October 2026 (LitQA2-FullText-Search test, ScholarQA-CS2), 2 November 2026 (LitQA2-FullText), 6 November 2026 (CORE-Bench-Hard), 9 November 2026 (DiscoveryBench) and 13 November 2026 (Terminal-Bench-Science, research tasks). None has been submitted to an official leaderboard. The order of rows in each chart follows the listed scores and is not an official ranking. Comparison records are reproduced as compiled in our internal summaries, including separate submissions from the same system.'
+                'All AIPOCH Open-Science scores are local evaluation results. None has been submitted to an official leaderboard. The order of rows in each chart follows the listed scores and is not an official ranking. Comparison records are reproduced as compiled in our internal summaries, including separate submissions from the same system.'
               }
             </li>
             <li id="n2">
               {
-                "AstaBench: the LitQA2-FullText-Search test run (23 October 2026) used Open-Science's literature-retrieval agent with GPT-6 Astra on the official 75-question test split and is compared with the 26 published test records. Validation runs: LitQA2 (10 questions, three local repeats), PaperFinding (66 questions) and ScholarQA-CS2 (100 questions). Published PaperFinding and ScholarQA-CS2 references mostly use test splits, so cross-split differences are for reference only. Best public validation results cited: LitQA2-FullText-Search 0.80 (Asta Paper Finder); PaperFinding 0.3862. The cost of local runs was not standardized, so no cost-efficiency comparison is made. LitQA2-FullText (AstaBench v0.5.4, official 75-question test split) is compared with the 28 official records in the 28 October 2026 snapshot; percentage gaps use unrounded question counts. CORE-Bench-Hard, labelled CORE-Bench-Hard⁻ in our internal summary, was run through Inspect on Windows with WSL Ubuntu 24.04 and Docker, using the official python_session tool and grader; the reported 36/37 includes re-runs of some tasks. DiscoveryBench used 25 tasks from the official validation split in seven batches, with notebook-based Python (pandas, statsmodels, pyreadstat), no internet access and no package installation; the official new_eval.py procedure was replicated locally with its original prompts and a deepseek-v4-flash judge."
+                "AstaBench: the LitQA2-FullText-Search test run used Open-Science's literature-retrieval agent with GPT-6 Astra on the official 75-question test split and is compared with the 26 published test records. Validation runs: LitQA2 (10 questions, three local repeats), PaperFinding (66 questions) and ScholarQA-CS2 (100 questions). Published PaperFinding and ScholarQA-CS2 references mostly use test splits, so cross-split differences are for reference only. Best public validation results cited: LitQA2-FullText-Search 0.80 (Asta Paper Finder); PaperFinding 0.3862. The cost of local runs was not standardized, so no cost-efficiency comparison is made. LitQA2-FullText (AstaBench v0.5.4, official 75-question test split) is compared with the 28 official records in the 28 October 2026 snapshot; percentage gaps use unrounded question counts. CORE-Bench-Hard, labelled CORE-Bench-Hard⁻ in our internal summary, was run through Inspect on Windows with WSL Ubuntu 24.04 and Docker, using the official python_session tool and grader; the reported 36/37 includes re-runs of some tasks. DiscoveryBench used 25 tasks from the official validation split in seven batches, with notebook-based Python (pandas, statsmodels, pyreadstat), no internet access and no package installation; the official new_eval.py procedure was replicated locally with its original prompts and a deepseek-v4-flash judge."
               }
             </li>
             <li id="n3">

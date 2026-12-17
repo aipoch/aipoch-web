@@ -15,14 +15,9 @@ export function BenchmarkHero() {
           Explore AIPOCH Open-Science’s results across scientific benchmarks, with evaluation
           methods, configurations, and supporting evidence.
         </p>
-        <div className="byline">
-          <b>AIPOCH Research</b>
-          <br />
-          AIPOCH · Updated November 2026
-        </div>
         <details className="notice">
           <summary>
-            <strong>How to read these results · 13 November 2026</strong>
+            <strong>How to read these results</strong>
             <span>
               {
                 ' Every AIPOCH score on this page comes from our own local evaluation runs; none has been submitted to an official leaderboard yet.'
