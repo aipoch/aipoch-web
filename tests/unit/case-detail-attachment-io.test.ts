@@ -8,6 +8,7 @@ import {
   checkAttachmentDiscovery,
   discoverAttachments,
   downloadAttachmentArchive,
+  preflightAttachments,
   previewAttachmentBlob,
   previewAttachmentText,
   refreshAttachmentIndex
@@ -60,6 +61,41 @@ test('discovery requests only the extracted manifest', async () => {
     )
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(String(fetch.mock.calls[0][0])).toBe(`${extractedBaseUrl}manifest.json`)
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('preflight returns only a visible index verified for the expected session', async () => {
+  const fetch = spyOn(globalThis, 'fetch')
+  const check = () => preflightAttachments(extractedBaseUrl, new AbortController().signal, identity)
+  try {
+    fetch.mockResolvedValueOnce(manifest()).mockResolvedValueOnce(Response.json(index))
+    expect(await check()).toEqual({ source, index })
+    fetch.mockResolvedValueOnce(manifest())
+    expect(
+      await preflightAttachments(extractedBaseUrl, new AbortController().signal, {
+        ...identity,
+        sessionId: 'other'
+      })
+    ).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(3)
+    for (const response of [
+      new Response(null, { status: 404 }),
+      new Response(null, { status: 503 }),
+      new Response('invalid JSON'),
+      Response.json({ ...index, sessionId: 'other' }),
+      Response.json({ ...index, files: [] })
+    ]) {
+      fetch.mockResolvedValueOnce(manifest()).mockResolvedValueOnce(response)
+      expect(await check()).toBeNull()
+    }
+    fetch.mockRejectedValueOnce(new TypeError('Network error'))
+    expect(await check()).toBeNull()
+    fetch
+      .mockResolvedValueOnce(manifest())
+      .mockRejectedValueOnce(new DOMException('Timeout', 'TimeoutError'))
+    expect(await check()).toBeNull()
   } finally {
     fetch.mockRestore()
   }

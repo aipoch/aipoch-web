@@ -92,6 +92,26 @@ async function capture(page: Page, profile: Profile, step: string, subject?: Loc
   )
 }
 
+export async function expectHiddenAfterResponse(
+  page: Page,
+  url: string,
+  status: number,
+  entry: Locator,
+  navigate: () => Promise<unknown>
+) {
+  const [response] = await Promise.all([page.waitForResponse(url), navigate()])
+  expect(response.status()).toBe(status)
+  // Allow React to render the result before checking a negative assertion.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  )
+  await expect(entry).toHaveCount(0)
+  await expect(page.getByText(/Could not check for attachments/)).toHaveCount(0)
+}
+
 function attachmentControls(page: Page, profile: Profile) {
   return {
     root: page.locator('[data-attachment-expanded]'),
@@ -459,13 +479,13 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     await capture(page, profile, '10-cancelled', title)
 
     await context.route(indexUrl, (route) => status(route, 503), { times: 1 })
+    await expectHiddenAfterResponse(page, indexUrl, 503, banner, () => page.reload())
+    await expect(panel).toHaveCount(0)
+    await capture(page, profile, '11-index-unavailable', title)
     await page.reload()
     await activate(banner)
-    await expect(retry).toBeVisible()
-    await capture(page, profile, '11-index-retry', retry)
-    await activate(retry)
     await expect(note).toBeVisible()
-    await capture(page, profile, '12-retry-recovered', note)
+    await capture(page, profile, '12-reload-recovered', note)
 
     const textUrl = network.asset(fileName.text)
     await context.route(textUrl, async (route) => {
@@ -542,7 +562,12 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     await expect(supplementalNotes).toBeVisible()
     await context.unroute(indexUrl)
 
-    await context.route(network.discovery, (route) => status(route, 403))
+    await context.route(network.discovery, (route) => status(route, 403), { times: 1 })
+    await expectHiddenAfterResponse(page, network.discovery, 403, banner, () => page.reload())
+    await capture(page, profile, '14-metadata-unavailable', title)
+
+    // Once the index has been verified, a failed file read can still use the archive.
+    await context.route(noteUrl, (route) => status(route, 503), { times: 1 })
     await page.reload()
     await expect(banner).toHaveAttribute('aria-expanded', 'false')
     await activate(banner)
@@ -551,7 +576,6 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     expect(network.packages()).toEqual([])
     expect(await packagesServed(api)).toBe(packageCount)
     const assetsBeforeFallback = network.assets()
-    await capture(page, profile, '14-metadata-unavailable', checkPackage)
     await activate(checkPackage)
     await expect(note).toBeVisible()
     expect(network.packages()).toEqual([fileName.archive])
@@ -562,6 +586,15 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     await expect(supplementalNotes).toBeVisible()
     expect(network.assets()).toEqual(assetsBeforeFallback)
     expect(await packagesServed(api)).toBe(packageCount + 1)
+
+    await context.route(network.discovery, (route) => status(route, 503))
+    const replayEntry = page.getByRole('button', { name: 'Attachments', exact: true })
+    await expectHiddenAfterResponse(page, network.discovery, 503, replayEntry, () =>
+      page.goto(`${detailUrl}/replay`)
+    )
+    await expect(page.locator('.osp-session')).toBeAttached()
+    await capture(page, profile, '15-replay-unavailable')
+    await context.unroute(network.discovery)
 
     const legacyPath = `${galleryPath}/legacy`
     const legacyBase = `${api}/use-case-manifest/legacy/`
@@ -578,17 +611,9 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     await capture(page, profile, '16-legacy', legacyHeading)
 
     await context.route(legacyMetadata, (route) => status(route, 404))
-    await page.reload({ waitUntil: 'commit' })
-    const legacyArchive = page.waitForResponse(`${legacyBase}legacy.science`)
-    await activate(banner)
-    await expect(checkPackage).toBeVisible()
-    expect(await packagesServed(api)).toBe(packageCount + 1)
-    await activate(checkPackage)
-    expect((await legacyArchive).ok()).toBe(true)
-    const empty = panel.getByText('This case has no attachments.', { exact: true })
-    await expect(empty).toBeVisible()
-    expect(await packagesServed(api)).toBe(packageCount + 2)
-    await capture(page, profile, '17-legacy-package-empty', empty)
+    await expectHiddenAfterResponse(page, legacyMetadata, 404, banner, () => page.reload())
+    await expect(panel).toHaveCount(0)
+    await capture(page, profile, '17-legacy-missing-manifest', legacyHeading)
 
     await context.unroute(legacyMetadata)
     await activate(page.getByRole('link', { name: 'View the research session' }).first())
@@ -596,7 +621,7 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     const composer = page.getByRole('region', { name: 'Import to Open-Science' })
     await expect(composer).toBeVisible()
     await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toHaveCount(0)
-    expect(await packagesServed(api)).toBe(packageCount + 2)
+    expect(await packagesServed(api)).toBe(packageCount + 1)
     await capture(page, profile, '18-legacy-replay', composer)
   })
 }
@@ -758,9 +783,8 @@ export async function verifyNativeAttachmentJourney(
     const attachmentRequests = () => requests.filter((path) => path.startsWith('attachment/'))
     const packageCount = await packagesServed(api)
     if (archive) {
-      // Detail retains a manual check when discovery is missing. Replay falls back
-      // when its extracted session is unavailable.
-      const unavailable = detail ? 'extracted/manifest.json' : 'extracted/session.json'
+      // Exercise manual archive recovery after a verified index and a failed note read.
+      const unavailable = detail ? 'attachment/introduction.md' : 'extracted/session.json'
       await context.route(base + unavailable, (route) =>
         route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
       )
@@ -769,7 +793,7 @@ export async function verifyNativeAttachmentJourney(
       detail ? page.waitForResponse(`${base}extracted/manifest.json`) : undefined,
       page.goto(url, { waitUntil: 'domcontentloaded' })
     ])
-    if (discoveryResponse) expect(discoveryResponse.status()).toBe(archive ? 404 : 200)
+    if (discoveryResponse) expect(discoveryResponse.status()).toBe(200)
     const consent = page.getByRole('button', { name: 'Reject non-essential' })
     if (await consent.isVisible()) await activate(consent)
 
@@ -778,7 +802,7 @@ export async function verifyNativeAttachmentJourney(
       exact: true
     })
     await expect(banner).toBeVisible({ timeout: 15000 })
-    expect(attachmentRequests()).toEqual(archive ? [] : ['attachment/attachment.json'])
+    expect(attachmentRequests()).toEqual(!detail && archive ? [] : ['attachment/attachment.json'])
     expect(await packagesServed(api)).toBe(packageCount + Number(!detail && archive))
     await activate(banner)
     if (detail && archive) {
@@ -813,7 +837,7 @@ export async function verifyNativeAttachmentJourney(
     await expect(page.getByRole('button', { name: /Catalog reference in note/ })).toHaveCount(0)
     await expect(page.getByRole('link', { name: /Catalog reference in note/ })).toHaveCount(0)
     expect(attachmentRequests()).toEqual(
-      archive ? [] : ['attachment/attachment.json', 'attachment/introduction.md']
+      !detail && archive ? [] : ['attachment/attachment.json', 'attachment/introduction.md']
     )
 
     for (const name of ['Native connector data', 'Native measurements']) {
@@ -854,7 +878,9 @@ export async function verifyNativeAttachmentJourney(
 
     expect([...new Set(attachmentRequests())]).toEqual(
       archive
-        ? []
+        ? detail
+          ? ['attachment/attachment.json', 'attachment/introduction.md']
+          : []
         : [
             'attachment/attachment.json',
             'attachment/introduction.md',
@@ -912,17 +938,17 @@ export async function verifyEmptyLegacyHtmlAttachments(web: string, api: string)
       await context.route(`${base}extracted/manifest.json`, (route) =>
         route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
       )
-      await page.goto(path)
-      await detailEntry.click()
-      const [verified] = await Promise.all([
-        page.waitForResponse(archive),
-        page.getByRole('button', { name: 'Check the full package' }).click()
-      ])
-      expect(verified.ok()).toBe(true)
-      await expect(detailEntry).toHaveCount(0)
+      await expectHiddenAfterResponse(
+        page,
+        `${base}extracted/manifest.json`,
+        404,
+        detailEntry,
+        () => page.goto(path)
+      )
       await expect(page.getByRole('region', { name: 'Attachment preview' })).toHaveCount(0)
       await expect(detailTitle).toBeVisible()
-      await capture(page, profile, '21-legacy-html-archive-detail')
+      await capture(page, profile, '21-legacy-html-missing-manifest')
+      expect(archiveRequests).toEqual([])
 
       await context.route(`${base}extracted/session.json`, (route) =>
         route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
@@ -935,7 +961,7 @@ export async function verifyEmptyLegacyHtmlAttachments(web: string, api: string)
       await expect(replayBody).toBeAttached()
       await expect(replayEntry).toHaveCount(0)
       await capture(page, profile, '22-legacy-html-archive-replay')
-      expect(archiveRequests).toHaveLength(2)
+      expect(archiveRequests).toHaveLength(1)
       expect(noteRequests).toEqual([])
     },
     ['desktop']
@@ -1214,9 +1240,21 @@ export async function verifyHtmlConnectorDownloads(
       for (const detail of [true, false]) {
         const page = await context.newPage()
         const packageCount = await packagesServed(api)
+        if (detail && archive) {
+          await expectHiddenAfterResponse(
+            page,
+            `${api}/use-case-manifest/${slug}/extracted/manifest.json`,
+            404,
+            page.getByRole('button', { name: 'Session package attachments' }),
+            () => page.goto(url)
+          )
+          expect(await packagesServed(api)).toBe(packageCount)
+          await page.close()
+          continue
+        }
         await page.goto(detail ? url : `${url}/replay`, { waitUntil: 'domcontentloaded' })
         await dismissConsent(page)
-        await revealHtmlIntroduction(page, detail, archive)
+        await revealHtmlIntroduction(page, detail)
         const frame = htmlIntroductionFrame(page)
         await expect(
           frame.getByRole('heading', { name: 'Seedling growth over six days' })
@@ -1293,14 +1331,13 @@ async function dismissConsent(page: Page) {
   if (await consent.isVisible()) await consent.click()
 }
 
-async function revealHtmlIntroduction(page: Page, detail: boolean, archive = false) {
+async function revealHtmlIntroduction(page: Page, detail: boolean) {
   await page
     .getByRole('button', {
       name: detail ? 'Session package attachments' : 'Attachments',
       exact: true
     })
     .click({ timeout: 30_000 })
-  if (detail && archive) await page.getByRole('button', { name: 'Check the full package' }).click()
   if (!detail) await page.getByRole('button', { name: 'Preview introduction.html' }).click()
 }
 
@@ -1435,11 +1472,15 @@ export async function verifyCaseDetailAttachmentIdentity(web: string, api: strin
       const base = `${api}/use-case-manifest/rainfall/`
       const discovery = `${base}extracted/manifest.json`
       const index = `${base}attachment/attachment.json`
+      await page.goto(`${web}${detailPath}`)
+      const banner = page.getByRole('button', { name: 'Session package attachments', exact: true })
+      await banner.click()
+      await expect(page.getByRole('heading', { name: 'Monitoring stations' })).toBeVisible()
+      await banner.click()
       await context.route(index, (route) =>
         route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
       )
-      await page.goto(`${web}${detailPath}`)
-      await page.getByRole('button', { name: 'Session package attachments', exact: true }).click()
+      await banner.click()
       const panel = page.getByRole('region', { name: 'Attachment preview' })
       const alert = panel.getByRole('alert')
       const retry = panel.getByRole('button', { name: 'Retry', exact: true })

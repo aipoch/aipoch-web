@@ -5,14 +5,12 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   AttachmentMismatch,
-  assertSameAttachmentSession,
   attachmentUrl,
-  discoverAttachments,
   downloadVerifiedAttachmentBlob,
   HTML_INTRODUCTION_DOWNLOAD_NOTICE,
-  loadAttachmentIndex,
   MAX_ATTACHMENT_PREVIEW_BYTES,
   MAX_HTML_INTRODUCTION_BYTES,
+  preflightAttachments,
   previewAttachmentBlob,
   previewAttachmentText,
   readHtmlIntroduction,
@@ -41,7 +39,8 @@ const AttachmentHtmlPreview = dynamic(
 
 type ArchiveSource = Extract<AttachmentSource, { index: AttachmentIndex }>
 type ExtractedSource = Extract<AttachmentSource, { extractedBaseUrl: string }>
-type CdnSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
+type Preflight = NonNullable<Awaited<ReturnType<typeof preflightAttachments>>>
+type CdnSource = Preflight['source']
 type Source = ArchiveSource | CdnSource
 type Preview =
   | { status: 'loading'; file: AttachmentFile }
@@ -61,16 +60,6 @@ const canPreview = (file: AttachmentFile, index?: AttachmentIndex) => {
   )
 }
 
-async function discoverReplayAttachments(
-  source: ExtractedSource,
-  signal: AbortSignal,
-  refresh = false
-) {
-  const current = await discoverAttachments(source.extractedBaseUrl, signal, refresh)
-  if (current) assertSameAttachmentSession(current.identity, source.identity)
-  return current
-}
-
 function AttachmentList({
   slug,
   source,
@@ -79,43 +68,15 @@ function AttachmentList({
 }: {
   slug: string
   source: Source
-  initialIndex?: AttachmentIndex
+  initialIndex: AttachmentIndex
   onRemoved?: () => void
 }) {
   const panelId = useId()
   const [open, setOpen] = useState(false)
-  const [index, setIndex] = useState<AttachmentIndex | undefined>(
-    'index' in source ? source.index : initialIndex
-  )
-  const [indexFailed, setIndexFailed] = useState(!index)
+  const [index, setIndex] = useState(initialIndex)
   const [preview, setPreview] = useState<Preview>()
-  const indexRequest = useRef<AbortController | null>(null)
   const previewRequest = useRef<AbortController | null>(null)
-  useEffect(
-    () => () => {
-      indexRequest.current?.abort()
-      previewRequest.current?.abort()
-    },
-    []
-  )
-
-  const retryIndex = async () => {
-    if (!('base' in source) || indexRequest.current) return
-    const controller = new AbortController()
-    indexRequest.current = controller
-    setIndexFailed(false)
-    try {
-      const current = await discoverReplayAttachments(source, controller.signal, true)
-      const loaded = current && (await loadAttachmentIndex(current, controller.signal, true))
-      if (controller.signal.aborted) return
-      if (loaded) setIndex(loaded)
-      else onRemoved?.()
-    } catch {
-      if (!controller.signal.aborted) setIndexFailed(true)
-    } finally {
-      indexRequest.current = null
-    }
-  }
+  useEffect(() => () => previewRequest.current?.abort(), [])
 
   const readNoteImage = useCallback(
     async (file: AttachmentFile, signal: AbortSignal) => {
@@ -279,97 +240,80 @@ function AttachmentList({
           />
         </button>
         <div id={panelId} hidden={!open} className="border-t border-[#dfdfda] px-4 py-3 text-sm">
-          {index ? (
-            <>
-              <ul className="divide-y divide-[#edede8]">
-                {index.files
-                  .filter(({ categoryId, resource }) => categoryId === null && !resource)
-                  .map(fileRow)}
-              </ul>
-              {index.categories.map((category) => {
-                const files = index.files.filter(({ categoryId }) => categoryId === category.id)
-                return files.length ? (
-                  <div key={category.id} className="mt-3">
-                    <h3 className="font-semibold">
-                      {attachmentFolderLabel(index.categories, category)}
-                    </h3>
-                    <ul className="divide-y divide-[#edede8]">{files.map(fileRow)}</ul>
-                  </div>
-                ) : null
-              })}
-              {(['skill', 'connector', 'specialist'] as const).map((kind) => {
-                const files = index.files.filter(({ resource }) => resource?.kind === kind)
-                const references =
-                  index.resourceReferences?.filter((ref) => ref.kind === kind) ?? []
-                return files.length || references.length ? (
-                  <div key={kind} className="mt-3">
-                    <h3 className="font-semibold">{kinds[kind]}</h3>
-                    <ul className="divide-y divide-[#edede8]">
-                      {files.map(fileRow)}
-                      {references.map((ref) => (
-                        <li key={ref.id} className="break-words py-2">
-                          {ref.name}{' '}
-                          <span className="ml-2 text-xs text-[#575853]">Reference only</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null
-              })}
-              {preview ? (
-                <div className="mt-3 rounded-lg border border-[#e7e7e2] bg-[#fafaf8] p-3">
-                  <div className="mb-2 flex items-start justify-between gap-3">
-                    <p className="min-w-0 break-all font-medium">{preview.file.name}</p>
-                    <button
-                      type="button"
-                      className={control}
-                      onClick={() => {
-                        previewRequest.current?.abort()
-                        setPreview(undefined)
-                      }}
-                    >
-                      Close preview
-                    </button>
-                  </div>
-                  {preview.status === 'loading' ? (
-                    <p role="status">Loading preview…</p>
-                  ) : preview.status === 'error' ? (
-                    <p role="alert">
-                      Could not verify or read this attachment. Try opening it again.
-                    </p>
-                  ) : isHtmlIntroduction(preview.file, index) ? (
-                    <AttachmentHtmlPreview
-                      key={`${preview.file.id}:${preview.file.sha256}`}
-                      file={preview.file}
-                      index={index}
-                      slug={slug}
-                      text={preview.text}
-                      readImage={readNoteImage}
-                    />
-                  ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
-                    <AttachmentNote
-                      index={index}
-                      slug={slug}
-                      text={preview.text}
-                      readImage={readNoteImage}
-                    />
-                  ) : (
-                    <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">
-                      {preview.text}
-                    </pre>
-                  )}
-                </div>
-              ) : null}
-            </>
-          ) : indexFailed ? (
-            <div role="alert">
-              Could not load attachments.{' '}
-              <button type="button" className={control} onClick={() => void retryIndex()}>
-                Retry
-              </button>
+          <ul className="divide-y divide-[#edede8]">
+            {index.files
+              .filter(({ categoryId, resource }) => categoryId === null && !resource)
+              .map(fileRow)}
+          </ul>
+          {index.categories.map((category) => {
+            const files = index.files.filter(({ categoryId }) => categoryId === category.id)
+            return files.length ? (
+              <div key={category.id} className="mt-3">
+                <h3 className="font-semibold">
+                  {attachmentFolderLabel(index.categories, category)}
+                </h3>
+                <ul className="divide-y divide-[#edede8]">{files.map(fileRow)}</ul>
+              </div>
+            ) : null
+          })}
+          {(['skill', 'connector', 'specialist'] as const).map((kind) => {
+            const files = index.files.filter(({ resource }) => resource?.kind === kind)
+            const references = index.resourceReferences?.filter((ref) => ref.kind === kind) ?? []
+            return files.length || references.length ? (
+              <div key={kind} className="mt-3">
+                <h3 className="font-semibold">{kinds[kind]}</h3>
+                <ul className="divide-y divide-[#edede8]">
+                  {files.map(fileRow)}
+                  {references.map((ref) => (
+                    <li key={ref.id} className="break-words py-2">
+                      {ref.name} <span className="ml-2 text-xs text-[#575853]">Reference only</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null
+          })}
+          {preview ? (
+            <div className="mt-3 rounded-lg border border-[#e7e7e2] bg-[#fafaf8] p-3">
+              <div className="mb-2 flex items-start justify-between gap-3">
+                <p className="min-w-0 break-all font-medium">{preview.file.name}</p>
+                <button
+                  type="button"
+                  className={control}
+                  onClick={() => {
+                    previewRequest.current?.abort()
+                    setPreview(undefined)
+                  }}
+                >
+                  Close preview
+                </button>
+              </div>
+              {preview.status === 'loading' ? (
+                <p role="status">Loading preview…</p>
+              ) : preview.status === 'error' ? (
+                <p role="alert">Could not verify or read this attachment. Try opening it again.</p>
+              ) : isHtmlIntroduction(preview.file, index) ? (
+                <AttachmentHtmlPreview
+                  key={`${preview.file.id}:${preview.file.sha256}`}
+                  file={preview.file}
+                  index={index}
+                  slug={slug}
+                  text={preview.text}
+                  readImage={readNoteImage}
+                />
+              ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
+                <AttachmentNote
+                  index={index}
+                  slug={slug}
+                  text={preview.text}
+                  readImage={readNoteImage}
+                />
+              ) : (
+                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs">
+                  {preview.text}
+                </pre>
+              )}
             </div>
-          ) : open ? (
-            <p role="status">Loading attachment list…</p>
           ) : null}
         </div>
       </div>
@@ -378,39 +322,16 @@ function AttachmentList({
 }
 
 function ExtractedAttachments({ slug, source }: { slug: string; source: ExtractedSource }) {
-  const [state, setState] = useState<
-    { source: CdnSource; index?: AttachmentIndex } | 'error' | null
-  >(null)
-  const [attempt, setAttempt] = useState(0)
+  const [state, setState] = useState<Preflight | null>(null)
+  const { extractedBaseUrl, identity } = source
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    const refresh = attempt > 0
-    void (async () => {
-      let current: CdnSource | null = null
-      try {
-        current = await discoverReplayAttachments(source, signal, refresh)
-        if (!current) {
-          if (!signal.aborted) setState(null)
-          return
-        }
-        const index = await loadAttachmentIndex(current, signal, refresh)
-        if (!signal.aborted) setState(index ? { source: current, index } : null)
-      } catch {
-        if (!signal.aborted) setState(current ? { source: current } : 'error')
-      }
-    })()
+    void preflightAttachments(extractedBaseUrl, signal, identity).then((result) => {
+      if (!signal.aborted) setState(result)
+    })
     return () => controller.abort()
-  }, [source, attempt])
-  if (state === 'error')
-    return (
-      <div className="mx-auto max-w-4xl px-4 pt-5 text-sm md:px-6" role="alert">
-        Could not check for attachments.{' '}
-        <button type="button" className={control} onClick={() => setAttempt((value) => value + 1)}>
-          Retry
-        </button>
-      </div>
-    )
+  }, [extractedBaseUrl, identity])
   return state ? (
     <AttachmentList
       slug={slug}
@@ -423,7 +344,7 @@ function ExtractedAttachments({ slug, source }: { slug: string; source: Extracte
 
 export function ReplayAttachments({ slug, source }: { slug: string; source: AttachmentSource }) {
   return 'index' in source ? (
-    <AttachmentList slug={slug} source={source} />
+    <AttachmentList slug={slug} source={source} initialIndex={source.index} />
   ) : (
     <ExtractedAttachments
       key={JSON.stringify([

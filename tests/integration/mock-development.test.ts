@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect as browserExpect, chromium, devices, type Page } from '@playwright/test'
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
 import {
+  expectHiddenAfterResponse,
   verifyCaseDetailAttachmentIdentity,
   verifyCaseDetailAttachmentJourney,
   verifyCaseDetailAttachmentRecovery,
@@ -933,10 +934,10 @@ describe('mock development end to end', () => {
       const sitemap = (await (await fetch(`${web}/sitemap.xml`)).text()).replace(/>\s+</g, '><')
       for (const item of manifestSample) {
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-14T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-18T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-14T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-18T00:00:00.000Z</lastmod>`
         )
         const detailHtml = await (await fetch(`${web}/open-science/use-cases/${item.name}`)).text()
         expect(detailHtml).toContain(`href="/open-science/use-cases/${item.name}/replay"`)
@@ -1082,7 +1083,7 @@ describe('mock development end to end', () => {
   }, 180000)
 
   for (const transport of ['archive', 'CDN'] as const) {
-    test(`HTML introductions and Connector ZIPs work through ${transport} on detail and Replay`, async () => {
+    test(`HTML introductions and Connector ZIPs respect ${transport} availability on detail and Replay`, async () => {
       await verifyHtmlConnectorDownloads(web, api, transport)
     }, 180000)
   }
@@ -1337,7 +1338,7 @@ describe('mock development end to end', () => {
     )
 
     scenario(
-      'waits for the index before showing the entry and retries a failed index',
+      'hides the replay entry while the index is pending and after failure',
       'attachment-cdn',
       async ({ page, replayUrl, prefix }) => {
         const indexUrl = `${prefix}attachment.json`
@@ -1352,15 +1353,16 @@ describe('mock development end to end', () => {
         await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
         const panel = page.getByRole('region', { name: 'Research package attachments' })
         const open = panel.getByRole('button', { name: 'Attachments', exact: true })
-        try {
-          await browserExpect.poll(() => indexAttempts).toBe(1)
-          await browserExpect(open).toHaveCount(0)
-        } finally {
-          releaseIndex.resolve()
-        }
+        await expectHiddenAfterResponse(page, indexUrl, 503, panel, async () => {
+          try {
+            await browserExpect.poll(() => indexAttempts).toBe(1)
+            await browserExpect(open).toHaveCount(0)
+          } finally {
+            releaseIndex.resolve()
+          }
+        })
+        await page.reload()
         await open.click()
-        await browserExpect(panel.getByRole('alert')).toContainText('Could not load attachments')
-        await panel.getByRole('button', { name: 'Retry', exact: true }).click()
         await browserExpect(panel.getByRole('heading', { name: '测量数据' })).toBeVisible()
         expect(indexAttempts).toBe(2)
       }
