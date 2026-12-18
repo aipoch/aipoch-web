@@ -56,7 +56,7 @@ test('HTML image preparation preserves authored source and reads equivalent BMP 
   ).toBe(`${prefix}${'<img src="blob:example" alt="Plot">'.repeat(sources.length)}</html>`)
 })
 
-test('removes srcset only from indexed raster images, in either attribute order', async () => {
+test('removes unverified srcset candidates from all images, in either attribute order', async () => {
   const candidate = 'https://example.invalid/alternate.bmp 2x'
   const unrelated = `<img src="unlisted.bmp" srcset="${candidate}">`
   const html = `<img srcset="${candidate}" src="plot.bmp"><img src="./plot.bmp" srcset="${candidate}">${unrelated}`
@@ -71,8 +71,8 @@ test('removes srcset only from indexed raster images, in either attribute order'
     .map((part) => (typeof part === 'string' ? part : 'src="blob:verified"'))
     .join('')
   expect(rewritten.match(/src="blob:verified"/g)).toHaveLength(2)
-  expect(rewritten.match(/srcset=/g)).toHaveLength(1)
-  expect(rewritten).toEndWith(unrelated)
+  expect(rewritten).not.toContain('srcset=')
+  expect(rewritten).not.toContain(candidate)
 })
 
 test('HTML preparation rejects excessive initial width and depth before reading package images', async () => {
@@ -111,4 +111,56 @@ test('reads HTML as strict UTF-8 at exactly eight MiB and rejects one extra byte
   expect(await readHtmlIntroduction(blob, signal)).toBe(source)
   await expect(readHtmlIntroduction(new Blob([blob, '.']), signal)).rejects.toThrow(/8 MiB/)
   await expect(readHtmlIntroduction(new Blob([Uint8Array.of(0xff)]), signal)).rejects.toThrow()
+})
+
+test('prepares stylesheet dependencies, data and scripts separately from same-name business images', async () => {
+  const asset = (path: string, mimeType: string): AttachmentFile => ({
+    ...bitmap,
+    id: `att_${path.split('/')[0]}`,
+    name: path,
+    introductionPath: path,
+    mimeType
+  })
+  const assets = [
+    asset('images/plot.png', 'image/png'),
+    asset('styles/main.css', 'text/css'),
+    asset('data/series.json', 'application/json'),
+    asset('scripts/main.js', 'text/javascript')
+  ]
+  const files = [{ ...bitmap, name: 'plot.png' }]
+  const contents: Record<string, string> = {
+    'images/plot.png': 'mark',
+    'styles/main.css': 'b{background:url(../images/plot.png)}',
+    'data/series.json': '[1,2]',
+    'scripts/main.js': 'void 0',
+    'plot.png': 'data'
+  }
+  const prepare = (html: string) =>
+    attachmentHtmlParts(
+      html,
+      { ...index, files, introductionAssets: assets },
+      'att_note',
+      async (file) => new Blob([contents[file.name]]),
+      signal
+    )
+  const parts = await prepare(
+    '<link rel="stylesheet" href="./styles/main.css"><script defer src="./scripts/main.js"></script><img src="./images/plot.png"><img src="./plot.png">'
+  )
+  const members = parts.filter((p) => typeof p !== 'string')
+  expect(members).toMatchObject([
+    { asset: 'images/plot.png', as: 'image' },
+    { asset: 'data/series.json', as: 'text', text: '[1,2]' },
+    {
+      asset: 'styles/main.css',
+      as: 'href',
+      css: ['b{background:', { path: 'images/plot.png' }, '}']
+    },
+    { asset: 'scripts/main.js', as: 'src' },
+    { asset: 'images/plot.png', as: 'src' },
+    { fileId: bitmap.id }
+  ])
+  expect(await members[4].blob.text()).toBe('mark')
+  expect(await members[5].blob.text()).toBe('data')
+  await expect(prepare('<script src="./plot.png"></script>')).rejects.toThrow(/dependency/)
+  await expect(prepare('<img src="./images/missing.png">')).rejects.toThrow(/dependency/)
 })

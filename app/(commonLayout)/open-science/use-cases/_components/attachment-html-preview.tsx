@@ -2,6 +2,11 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
+import {
+  INTRODUCTION_PROTOCOL,
+  introductionOpens,
+  supportsIntroduction
+} from '@/lib/science-package/introduction-bootstrap'
 import { attachmentHtmlParts, HtmlIntroductionComplexityError } from './attachment-html-document'
 import type { ReadNoteImage } from './attachment-note-images'
 import { attachmentTabHref, resolveNoteTarget } from './attachment-note-target'
@@ -59,15 +64,36 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
       controller.abort()
       channel.port1.close()
     }
-    let timeout: number | undefined
+    const nonce = crypto.randomUUID()
+    const acceptOpen = introductionOpens(nonce)
+    let state: 'init' | 'loading' | 'ready' = 'init'
+    let timeout = window.setTimeout(() => fail(), 30_000)
     signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true })
-    channel.port1.onmessage = ({ data }) => {
+    channel.port1.onmessage = ({ data: message }) => {
       if (signal.aborted) return
-      if (data === 'ready') {
+      if (state === 'init') {
+        if (message?.nonce !== nonce || !supportsIntroduction(message)) return fail()
+        state = 'loading'
+        window.clearTimeout(timeout)
+        void attachmentHtmlParts(text, index, file.id, readImage, signal)
+          .then((parts) => {
+            if (signal.aborted) return
+            timeout = window.setTimeout(() => fail(), 30_000)
+            channel.port1.postMessage({ parts, nonce })
+          })
+          .catch(fail)
+        return
+      }
+      if (state === 'loading') {
+        if (message?.introductionReady !== INTRODUCTION_PROTOCOL.version || message.nonce !== nonce)
+          return fail()
+        state = 'ready'
         window.clearTimeout(timeout)
         setStatus('ready')
         return
       }
+      const data = acceptOpen(message)
+      if (!data) return
       const target =
         typeof data?.href === 'string' ? resolveNoteTarget(data.href, index, file.id) : undefined
       const attachment =
@@ -83,15 +109,9 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
 
     // The host transfers the port to its fixed boot document. There is no window-message handler
     // in the host for author scripts to call, and no token stored in the authored document.
-    frame.contentWindow.postMessage('open-science:introduction', '*', [channel.port2])
-    void attachmentHtmlParts(text, index, file.id, readImage, signal)
-      .then((parts) => {
-        if (signal.aborted) return
-        // Image requests already have an idle timeout. Give the frame its own time to start.
-        timeout = window.setTimeout(() => fail(), 30_000)
-        channel.port1.postMessage(parts)
-      })
-      .catch(fail)
+    frame.contentWindow.postMessage({ type: 'open-science:introduction', nonce }, '*', [
+      channel.port2
+    ])
   }
 
   return (

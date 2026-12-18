@@ -7,6 +7,7 @@ import {
   type AttachmentIndex,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
+  attachmentMemberName,
   isAttachmentIdentity,
   parseAttachmentIndex,
   visibleAttachmentIndex
@@ -91,8 +92,12 @@ export async function discoverAttachments(
   return result === 'missing' ? null : result
 }
 
-export function attachmentUrl(base: string, name: string) {
-  return new URL(encodeURIComponent(name), base).href
+export function attachmentUrl(base: string, file: string | AttachmentFile) {
+  const name = typeof file === 'string' ? file : attachmentMemberName(file)
+  const segments = typeof file !== 'string' && file.introductionPath ? name.split('/') : [name]
+  if (segments.some((s) => !s || s === '.' || s === '..'))
+    throw new Error('Invalid attachment path.')
+  return new URL(segments.map(encodeURIComponent).join('/'), base).href
 }
 
 type AttachmentSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
@@ -170,7 +175,7 @@ export async function downloadVerifiedAttachmentBlob(
 ) {
   await waitForBrowserMock()
   const response = await fetchReplayResponse(
-    attachmentUrl(base, file.name),
+    attachmentUrl(base, file),
     signal,
     refresh ? 'reload' : undefined
   )
