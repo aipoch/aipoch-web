@@ -1,5 +1,6 @@
 import { MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES } from '@/lib/science-package/attachment-download'
 import type { AttachmentFile } from '@/lib/science-package/attachment-index'
+import { prepareIntroductionImage } from '@/lib/science-package/introduction-runtime'
 import { MAX_NOTE_IMAGE_BYTES, MAX_NOTE_IMAGES } from './attachment-note-limits'
 import { attachmentRasterMimeType } from './attachment-raster'
 
@@ -13,13 +14,18 @@ export function noteImageMimeType(file: AttachmentFile) {
 export function createNoteImages(readImage: ReadNoteImage) {
   const requests = new Map<string, ImageRequest>()
   let bytes = 0
+  let businessCount = 0
 
   const request = (file: AttachmentFile) => {
     const key = `${file.id}:${file.sha256}`
     const existing = requests.get(key)
     if (existing) return existing
-    const mime = noteImageMimeType(file)
-    if (!mime || requests.size >= MAX_NOTE_IMAGES || bytes + file.size > MAX_NOTE_IMAGE_BYTES)
+    const asset = file.introductionPath && file.mimeType.startsWith('image/')
+    const mime = asset ? file.mimeType : noteImageMimeType(file)
+    if (
+      !mime ||
+      (!asset && (businessCount >= MAX_NOTE_IMAGES || bytes + file.size > MAX_NOTE_IMAGE_BYTES))
+    )
       return
 
     const controller = new AbortController()
@@ -30,10 +36,14 @@ export function createNoteImages(readImage: ReadNoteImage) {
         signal.throwIfAborted()
         const blob = await readImage(file, signal)
         signal.throwIfAborted()
+        if (asset) return prepareIntroductionImage({ path: file.name, mimeType: mime, blob })
         return blob.slice(0, blob.size, mime)
       })
     }
-    bytes += file.size
+    if (!asset) {
+      bytes += file.size
+      businessCount++
+    }
     requests.set(key, entry)
     return entry
   }
@@ -59,6 +69,7 @@ export function createNoteImages(readImage: ReadNoteImage) {
       }
       requests.clear()
       bytes = 0
+      businessCount = 0
     }
   }
 }

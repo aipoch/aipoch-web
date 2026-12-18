@@ -1,3 +1,4 @@
+import { introductionAssetMime, validIntroductionAssets } from './introduction-assets'
 export const ATTACHMENT_INDEX = 'attachment/attachment.json'
 export const ATTACHMENT_FEATURE = 'attachment'
 export const PACKAGE_NOTE_FILENAME = 'introduction.md'
@@ -5,9 +6,11 @@ const RESOURCE_FEATURE = 'attachment-resources-v1'
 const FOLDER_FEATURE = 'attachment-folders-v1'
 const CAPACITY_FEATURE = 'attachment-capacity-v1'
 const CONNECTOR_ZIP_FEATURE = 'attachment-connector-zip-v1'
+const DIRECTORY_FEATURE = 'attachment-introduction-directory-v1'
 const HTML_FEATURE = 'attachment-introduction-html-v1'
 export const ATTACHMENT_SUBFEATURES = [
   HTML_FEATURE,
+  DIRECTORY_FEATURE,
   RESOURCE_FEATURE,
   FOLDER_FEATURE,
   CAPACITY_FEATURE,
@@ -45,6 +48,7 @@ interface AttachmentResource {
 }
 
 export interface AttachmentFile {
+  introductionPath?: string
   id: string
   name: string
   originalName: string
@@ -67,6 +71,7 @@ export interface AttachmentIdentity {
 export interface AttachmentIndex extends AttachmentIdentity {
   schemaVersion: 1
   introductionFormat?: 'md' | 'html'
+  introductionAssets?: AttachmentFile[]
   revision: number
   categories: { id: string; name: string; createdAt: string; parentId?: string }[]
   files: AttachmentFile[]
@@ -160,9 +165,110 @@ const validFolders = (categories: AttachmentIndex['categories']) => {
   )
 }
 
-/** The desktop v1 index is independent of the main package inventory. */
+type DirectoryMember = { path: string; sha256: string; size: number; mimeType: string }
+type DirectoryIndex = Omit<
+  AttachmentIndex,
+  'schemaVersion' | 'introductionFormat' | 'introductionAssets'
+> & {
+  schemaVersion: 2
+  introduction: { entry: string; format: 'md' | 'html'; files: DirectoryMember[] }
+}
+
+function expandIntroduction(raw: DirectoryIndex): AttachmentIndex {
+  const { introduction, ...base } = raw
+  if (
+    !introduction ||
+    !['md', 'html'].includes(introduction.format) ||
+    Object.keys(introduction).length !== 3 ||
+    Object.keys(base).some(
+      (k) =>
+        ![
+          'files',
+          'categories',
+          'schemaVersion',
+          'projectId',
+          'sessionId',
+          'revision',
+          'resourceReferences'
+        ].includes(k)
+    ) ||
+    !Array.isArray(base.files) ||
+    base.files.length > MAX_ATTACHMENT_FILES ||
+    base.files.some(
+      (f) =>
+        !f ||
+        !string(f.name) ||
+        ['introduction', 'introduction.md', 'introduction.html'].includes(keyFor(f.name))
+    ) ||
+    !Array.isArray(introduction.files) ||
+    introduction.files.length > 257 ||
+    introduction.files.some(
+      (f) =>
+        !f ||
+        Object.keys(f).length !== 4 ||
+        !string(f.path) ||
+        !digest(f.sha256) ||
+        !Number.isSafeInteger(f.size) ||
+        f.size <= 0
+    )
+  )
+    throw new Error('Invalid introduction directory.')
+  const { format, entry, files } = introduction
+  const note = files.find((f) => f.path === entry)
+  const assets = files.filter((f) => f.path !== entry)
+  if (
+    !note ||
+    entry !== `introduction.${format}` ||
+    note.mimeType !== (format === 'md' ? 'text/markdown' : 'text/html') ||
+    note.size > (format === 'md' ? 10 * 1024 ** 3 : 8 * 1024 ** 2) ||
+    assets.length + 1 !== files.length ||
+    !validIntroductionAssets(assets, format) ||
+    assets.some((a) => a.mimeType !== introductionAssetMime(a.path))
+  )
+    throw new Error('Invalid introduction members.')
+  const ids = new Set(base.files.map((f) => f.id))
+  const asFile = ({ path, sha256, size, mimeType }: DirectoryMember): AttachmentFile => {
+    let id = `att_intro-${ids.size}`
+    while (ids.has(id)) id += '-'
+    ids.add(id)
+    return {
+      id,
+      name: path,
+      originalName: path,
+      introductionPath: path,
+      categoryId: null,
+      sha256,
+      size,
+      mimeType,
+      addedAt: '1970-01-01T00:00:00.000Z'
+    }
+  }
+  return {
+    ...base,
+    schemaVersion: 1,
+    introductionFormat: format,
+    files: [...base.files, asFile(note)],
+    introductionAssets: assets.map(asFile)
+  }
+}
+
+export const attachmentMemberName = (file: AttachmentFile) =>
+  file.introductionPath ? `introduction/${file.introductionPath}` : file.name
+
 export const parseAttachmentIndex = (value: unknown, features: readonly string[]) => {
-  const index = value as AttachmentIndex | null
+  const raw = value as AttachmentIndex | DirectoryIndex | null
+  const directory = raw?.schemaVersion === 2
+  if (
+    directory !== features.includes(DIRECTORY_FEATURE) ||
+    (!directory &&
+      raw &&
+      typeof raw === 'object' &&
+      ('introductionAssets' in raw || 'introduction' in raw)) ||
+    (Array.isArray(raw?.files) &&
+      raw.files.some((f) => f && typeof f === 'object' && 'introductionPath' in f))
+  )
+    throw new Error('Invalid introduction feature or reserved field.')
+  const index = directory ? expandIntroduction(raw) : raw
   if (
     !index ||
     index.schemaVersion !== 1 ||
@@ -176,7 +282,7 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     !Array.isArray(index.categories) ||
     index.categories.length > 50 ||
     !Array.isArray(index.files) ||
-    index.files.length > MAX_ATTACHMENT_FILES ||
+    index.files.length > MAX_ATTACHMENT_FILES + Number(directory) ||
     (index.resourceReferences !== undefined &&
       (!Array.isArray(index.resourceReferences) ||
         index.resourceReferences.length > RESOURCE_LIMIT))
@@ -231,7 +337,7 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     throw new Error('Invalid attachment index entries.')
 
   const resources = index.files.flatMap(({ resource }) => (resource ? [resource] : []))
-  const ordinaryFiles = index.files.length - resources.length
+  const ordinaryFiles = index.files.length - resources.length - Number(directory)
   const hasFolders = index.categories.some(({ parentId }) => parentId !== undefined)
   const hasExtendedCapacity = ordinaryFiles > LEGACY_FILE_LIMIT
   const hasConnectorArchive = index.files.some(

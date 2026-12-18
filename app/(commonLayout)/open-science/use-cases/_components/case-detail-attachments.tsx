@@ -512,7 +512,7 @@ function DetailAttachmentPanel({
     else if (panel.status === 'download-only' && !isHtmlIntroduction(currentFile, listing.index))
       downloadSource =
         'source' in listing
-          ? attachmentUrl(listing.source.base, currentFile.name)
+          ? attachmentUrl(listing.source.base, currentFile)
           : listing.files[currentFile.id]
   }
 
