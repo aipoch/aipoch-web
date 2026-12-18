@@ -1341,22 +1341,29 @@ describe('mock development end to end', () => {
     scenario(
       'hides the replay entry while the index is pending and after failure',
       'attachment-cdn',
-      async ({ page, replayUrl, prefix }) => {
+      async ({ page, replayUrl, prefix, requests }) => {
         const indexUrl = `${prefix}attachment.json`
         const releaseIndex = Promise.withResolvers<void>()
-        let indexAttempts = 0
-        await page.context().route(indexUrl, async (route) => {
-          indexAttempts += 1
-          if (indexAttempts > 1) return route.continue()
-          await releaseIndex.promise
-          await route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
-        })
-        await page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+        await page.context().route(
+          indexUrl,
+          async (route) => {
+            await releaseIndex.promise
+            await route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
+          },
+          { times: 1 }
+        )
+        await Promise.all([
+          // MSW can forward the request before the page receives its own request event.
+          page.context().waitForEvent('request', {
+            predicate: (request) => request.url() === indexUrl,
+            timeout: 15_000
+          }),
+          page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
+        ])
         const panel = page.getByRole('region', { name: 'Research package attachments' })
         const open = panel.getByRole('button', { name: 'Attachments', exact: true })
         await expectHiddenAfterResponse(page, indexUrl, 503, panel, async () => {
           try {
-            await browserExpect.poll(() => indexAttempts).toBe(1)
             await browserExpect(page.locator('[data-attachment-check="pending"]')).toBeAttached()
             await browserExpect(open).toHaveCount(0)
           } finally {
@@ -1366,7 +1373,7 @@ describe('mock development end to end', () => {
         await page.reload()
         await open.click()
         await browserExpect(panel.getByRole('heading', { name: '测量数据' })).toBeVisible()
-        expect(indexAttempts).toBe(2)
+        expect(requests.filter((url) => url === indexUrl)).toHaveLength(2)
       }
     )
   })
