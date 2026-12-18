@@ -130,7 +130,7 @@ function AttachmentList({
   const download = (file: AttachmentFile) => {
     if ('base' in source) {
       const link = document.createElement('a')
-      link.href = attachmentUrl(source.base, file.name)
+      link.href = attachmentUrl(source.base, file)
       link.download = file.name
       link.click()
     } else downloadFileBlob(source.files[file.id], file.name)
@@ -233,7 +233,7 @@ function AttachmentList({
         ) : 'base' in source ? (
           <a
             className={control}
-            href={attachmentUrl(source.base, file.name)}
+            href={attachmentUrl(source.base, file)}
             download={file.name}
             aria-label={`Download ${file.name}`}
           >

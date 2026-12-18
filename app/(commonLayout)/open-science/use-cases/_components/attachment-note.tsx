@@ -10,6 +10,7 @@ import {
   useState
 } from 'react'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
+import { introductionAssetPath } from '@/lib/science-package/introduction-runtime'
 import { type AnchorAppearance, AttachmentMarkdown } from './attachment-markdown'
 import { createNoteImages, noteImageMimeType, type ReadNoteImage } from './attachment-note-images'
 import { attachmentTabHref, resolveNoteTarget } from './attachment-note-target'
@@ -142,6 +143,20 @@ export function AttachmentNote({
   ) => {
     const target = resolveNoteTarget(src, index, noteId)
     const label = alt || 'Image'
+    const path = src && introductionAssetPath(src)
+    if (path) {
+      const asset = index.introductionAssets?.find((file) => file.name === path)
+      return asset ? (
+        <VerifiedImage
+          key={asset.id + asset.sha256}
+          file={asset}
+          label={label}
+          requestImage={images.url}
+        />
+      ) : (
+        <UnavailableImage label={label} />
+      )
+    }
     if (target?.type === 'reference') return link(src, label, appearance)
     if (target?.type !== 'file')
       return link(undefined, <UnavailableImage label={label} />, appearance)

@@ -17,6 +17,7 @@ import {
   ATTACHMENT_SUBFEATURES,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
+  attachmentMemberName,
   isAttachmentIdentity,
   parseAttachmentIndex,
   visibleAttachmentIndex
@@ -235,11 +236,13 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     assertSameAttachmentSession(index, manifest.source)
     inventoried.add(ATTACHMENT_INDEX)
     const files: Record<string, Blob> = {}
-    for (const file of index.files) {
-      const path = `attachment/${file.name}`
+    for (const file of [...index.files, ...(index.introductionAssets ?? [])]) {
+      const path = `attachment/${attachmentMemberName(file)}`
       const entry = objects.get(path)
       if (!entry || entry.blob.size !== file.size || entry.checksum !== file.sha256)
         throw new Error(`Attachment verification failed: ${path}`)
+      if (file.introductionPath === 'introduction.html')
+        new TextDecoder('utf-8', { fatal: true }).decode(await entry.blob.arrayBuffer())
       inventoried.add(path)
       files[file.id] = entry.blob
     }
@@ -247,7 +250,9 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     if (visible)
       attachments = {
         index: visible,
-        files: Object.fromEntries(visible.files.map(({ id }) => [id, files[id]]))
+        files: Object.fromEntries(
+          [...visible.files, ...(visible.introductionAssets ?? [])].map(({ id }) => [id, files[id]])
+        )
       }
   } else if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature))) {
     throw new Error('Invalid package attachment feature declaration.')

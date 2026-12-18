@@ -716,3 +716,56 @@ test('omits a verified empty legacy HTML CDN index and retains genuine resource 
     fetch.mockRestore()
   }
 })
+
+test('verifies an introduction-only directory separately from business attachments', async () => {
+  const sample = await scienceAttachmentSample(1)
+  const files = Object.fromEntries(
+    [...sample.files].filter(([path]) => !path.startsWith('attachment/'))
+  )
+  const manifest = JSON.parse(files['manifest.json'].toString())
+  const feature = 'attachment-introduction-directory-v1'
+  manifest.requiredFeatures = ['attachment', feature, htmlFeature]
+  const index = {
+    schemaVersion: 2,
+    projectId: manifest.source.projectId,
+    sessionId: manifest.source.sessionId,
+    revision: 1,
+    categories: [],
+    files: [],
+    introduction: {
+      format: 'html',
+      entry: 'introduction.html',
+      files: [
+        { path: 'introduction.html', size: payload.length, sha256, mimeType: 'text/html' },
+        { path: 'assets/图标 #1.png', size: payload.length, sha256, mimeType: 'image/png' }
+      ]
+    }
+  }
+  files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
+  files['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+  for (const item of index.introduction.files)
+    files[`attachment/introduction/${item.path}`] = payload
+  const read = () => readVerifiedPackage(new Blob([packScience(files) as BlobPart]))
+  const { attachments } = await read()
+  expect(attachments?.index.files.map((file) => file.name)).toEqual(['introduction.html'])
+  const icon = attachments?.index.introductionAssets?.[0]
+  if (!icon || !attachments) throw new Error('Missing introduction icon.')
+  expect(icon.name).toBe('assets/图标 #1.png')
+  expect(await attachments.files[icon.id].text()).toBe(payload.toString())
+  const { attachmentUrl } = await import('../../lib/science-package/attachment-download')
+  expect(attachmentUrl('https://example.org/attachment/', icon)).toBe(
+    'https://example.org/attachment/introduction/assets/%E5%9B%BE%E6%A0%87%20%231.png'
+  )
+  expect(() => parseAttachmentIndex(index, ['attachment', htmlFeature])).toThrow()
+  files['attachment/introduction/assets/图标 #1.png'] = Buffer.alloc(payload.length)
+  await expect(read()).rejects.toThrow('verification failed')
+  for (const path of [
+    'attachment/logo.png',
+    '../logo.png',
+    'a/.hidden.png',
+    '.resources/logo.png'
+  ]) {
+    index.introduction.files[1].path = path
+    expect(() => parseAttachmentIndex(index, manifest.requiredFeatures)).toThrow()
+  }
+})
