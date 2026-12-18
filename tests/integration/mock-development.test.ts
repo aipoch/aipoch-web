@@ -1331,6 +1331,7 @@ describe('mock development end to end', () => {
           ),
           page.goto(replayUrl, { waitUntil: 'domcontentloaded' })
         ])
+        await browserExpect(page.locator('[data-attachment-check="unavailable"]')).toBeAttached()
         await browserExpect(
           page.getByRole('button', { name: 'Attachments', exact: true })
         ).toHaveCount(0)
@@ -1356,6 +1357,7 @@ describe('mock development end to end', () => {
         await expectHiddenAfterResponse(page, indexUrl, 503, panel, async () => {
           try {
             await browserExpect.poll(() => indexAttempts).toBe(1)
+            await browserExpect(page.locator('[data-attachment-check="pending"]')).toBeAttached()
             await browserExpect(open).toHaveCount(0)
           } finally {
             releaseIndex.resolve()

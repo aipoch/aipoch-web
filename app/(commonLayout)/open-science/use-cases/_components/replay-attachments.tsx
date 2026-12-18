@@ -322,7 +322,7 @@ function AttachmentList({
 }
 
 function ExtractedAttachments({ slug, source }: { slug: string; source: ExtractedSource }) {
-  const [state, setState] = useState<Preflight | null>(null)
+  const [state, setState] = useState<Preflight | null>()
   const { extractedBaseUrl, identity } = source
   useEffect(() => {
     const controller = new AbortController()
@@ -332,14 +332,21 @@ function ExtractedAttachments({ slug, source }: { slug: string; source: Extracte
     })
     return () => controller.abort()
   }, [extractedBaseUrl, identity])
-  return state ? (
-    <AttachmentList
-      slug={slug}
-      source={state.source}
-      initialIndex={state.index}
-      onRemoved={() => setState(null)}
-    />
-  ) : null
+  return (
+    <div
+      className="contents"
+      data-attachment-check={state ? 'available' : state === undefined ? 'pending' : 'unavailable'}
+    >
+      {state ? (
+        <AttachmentList
+          slug={slug}
+          source={state.source}
+          initialIndex={state.index}
+          onRemoved={() => setState(null)}
+        />
+      ) : null}
+    </div>
+  )
 }
 
 export function ReplayAttachments({ slug, source }: { slug: string; source: AttachmentSource }) {

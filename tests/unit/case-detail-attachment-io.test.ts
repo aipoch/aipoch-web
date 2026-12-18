@@ -101,6 +101,31 @@ test('preflight returns only a visible index verified for the expected session',
   }
 })
 
+test('preflight reports unexpected failures without exposing response details or logging cancellations', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  const fetch = spyOn(globalThis, 'fetch')
+  const check = (signal = new AbortController().signal) =>
+    preflightAttachments(extractedBaseUrl, signal)
+  try {
+    fetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    expect(await check()).toBeNull()
+    expect(await check(AbortSignal.abort())).toBeNull()
+    fetch.mockRejectedValueOnce(new DOMException('Timeout', 'TimeoutError'))
+    expect(await check()).toBeNull()
+    expect(warn).not.toHaveBeenCalled()
+    fetch
+      .mockResolvedValueOnce(manifest())
+      .mockRejectedValueOnce(new RangeError('private contents'))
+    expect(await check()).toBeNull()
+    expect(warn.mock.calls).toEqual([
+      ['[use-case-attachments] preflight.failed', { stage: 'index', name: 'RangeError' }]
+    ])
+  } finally {
+    fetch.mockRestore()
+    warn.mockRestore()
+  }
+})
+
 test('distinguishes unavailable discovery from a confirmed legacy manifest', async () => {
   const fetch = spyOn(globalThis, 'fetch')
   const check = () => checkAttachmentDiscovery(extractedBaseUrl, new AbortController().signal)

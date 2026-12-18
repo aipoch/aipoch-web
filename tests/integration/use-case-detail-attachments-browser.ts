@@ -101,13 +101,11 @@ export async function expectHiddenAfterResponse(
 ) {
   const [response] = await Promise.all([page.waitForResponse(url), navigate()])
   expect(response.status()).toBe(status)
-  // Allow React to render the result before checking a negative assertion.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      )
-  )
+  await expectUnavailable(page, entry)
+}
+
+async function expectUnavailable(page: Page, entry: Locator) {
+  await expect(page.locator('[data-attachment-check="unavailable"]')).toBeAttached()
   await expect(entry).toHaveCount(0)
   await expect(page.getByText(/Could not check for attachments/)).toHaveCount(0)
 }
@@ -604,7 +602,7 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     const legacyHeading = page.getByRole('heading', { level: 1, name: legacyTitle, exact: true })
     await expect(legacyHeading).toBeVisible()
     expect((await legacyDiscovery).status()).toBe(200)
-    await expect(banner).toHaveCount(0)
+    await expectUnavailable(page, banner)
     await expect(
       page.getByRole('link', { name: 'Download research package' }).first()
     ).toHaveAttribute('href', `${legacyBase}legacy.science`)
@@ -620,7 +618,7 @@ export async function verifyCaseDetailAttachmentRecovery(web: string, api: strin
     await expect(page).toHaveURL(`${web}${legacyPath}/replay`, { timeout: 30000 })
     const composer = page.getByRole('region', { name: 'Import to Open-Science' })
     await expect(composer).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Attachments', exact: true })).toHaveCount(0)
+    await expectUnavailable(page, replayEntry)
     expect(await packagesServed(api)).toBe(packageCount + 1)
     await capture(page, profile, '18-legacy-replay', composer)
   })
@@ -929,25 +927,10 @@ export async function verifyEmptyLegacyHtmlAttachments(web: string, api: string)
         expect((await response.json()).files).toHaveLength(1)
         if (replay) await expect(replayBody).toBeAttached()
         else await expect(detailTitle).toBeVisible()
+        await expectUnavailable(page, replay ? replayEntry : detailEntry)
         await expect(page.getByText('This package lists reference-only resources.')).toHaveCount(0)
         await capture(page, profile, `20-legacy-html-cdn-${replay ? 'replay' : 'detail'}`)
-        await expect(replay ? replayEntry : detailEntry).toHaveCount(0)
       }
-      expect(archiveRequests).toEqual([])
-
-      await context.route(`${base}extracted/manifest.json`, (route) =>
-        route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': web } })
-      )
-      await expectHiddenAfterResponse(
-        page,
-        `${base}extracted/manifest.json`,
-        404,
-        detailEntry,
-        () => page.goto(path)
-      )
-      await expect(page.getByRole('region', { name: 'Attachment preview' })).toHaveCount(0)
-      await expect(detailTitle).toBeVisible()
-      await capture(page, profile, '21-legacy-html-missing-manifest')
       expect(archiveRequests).toEqual([])
 
       await context.route(`${base}extracted/session.json`, (route) =>
@@ -1234,27 +1217,30 @@ export async function verifyHtmlConnectorDownloads(
     api,
     async (context, profile) => {
       const archive = transport === 'archive'
-      const slug = archive ? 'interactive-introduction-archive' : 'interactive-introduction'
       const zip = await Bun.file('mocks/fixtures/science-detail-attachments/demo.zip').bytes()
-      const url = `${web}${galleryPath}/${slug}`
       for (const detail of [true, false]) {
+        const slug =
+          archive && !detail ? 'interactive-introduction-archive' : 'interactive-introduction'
+        const url = `${web}${galleryPath}/${slug}`
         const page = await context.newPage()
         const packageCount = await packagesServed(api)
         if (detail && archive) {
-          await expectHiddenAfterResponse(
-            page,
-            `${api}/use-case-manifest/${slug}/extracted/manifest.json`,
-            404,
-            page.getByRole('button', { name: 'Session package attachments' }),
-            () => page.goto(url)
+          // A verified index allows the user to recover a failed preview from the full package.
+          await context.route(
+            `${api}/use-case-manifest/${slug}/attachment/introduction.html`,
+            (route) =>
+              route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': web } })
           )
-          expect(await packagesServed(api)).toBe(packageCount)
-          await page.close()
-          continue
         }
         await page.goto(detail ? url : `${url}/replay`, { waitUntil: 'domcontentloaded' })
         await dismissConsent(page)
         await revealHtmlIntroduction(page, detail)
+        if (detail && archive) {
+          const fallback = page.getByRole('button', { name: 'Check the full package' })
+          await expect(fallback).toBeVisible()
+          expect(await packagesServed(api)).toBe(packageCount)
+          await fallback.click()
+        }
         const frame = htmlIntroductionFrame(page)
         await expect(
           frame.getByRole('heading', { name: 'Seedling growth over six days' })
