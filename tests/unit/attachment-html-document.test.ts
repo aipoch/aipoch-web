@@ -7,6 +7,7 @@ import {
   MAX_HTML_INTRODUCTION_BYTES,
   readHtmlIntroduction
 } from '@/lib/science-package/attachment-download'
+import { INTRODUCTION_ASSET_READ_CONCURRENCY } from '@/lib/science-package/introduction-assets'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
 
 const bitmap: AttachmentFile = {
@@ -163,4 +164,79 @@ test('prepares stylesheet dependencies, data and scripts separately from same-na
   expect(await members[5].blob.text()).toBe('data')
   await expect(prepare('<script src="./plot.png"></script>')).rejects.toThrow(/dependency/)
   await expect(prepare('<img src="./images/missing.png">')).rejects.toThrow(/dependency/)
+})
+
+test('reads many introduction assets with bounded concurrency and preserves order', async () => {
+  const assets = Array.from({ length: INTRODUCTION_ASSET_READ_CONCURRENCY * 4 }, (_, index) => ({
+    ...bitmap,
+    id: `att_asset_${index}`,
+    name: `data/${index}.json`,
+    originalName: `${index}.json`,
+    mimeType: 'application/json' as const,
+    size: 2,
+    introductionPath: `data/${index}.json`
+  }))
+  let active = 0
+  let peak = 0
+  const parts = await attachmentHtmlParts(
+    '<p>slow assets</p>',
+    { ...index, introductionAssets: assets },
+    'att_note',
+    async (file) => {
+      active++
+      peak = Math.max(peak, active)
+      await Bun.sleep(10)
+      active--
+      return new Blob([file.name])
+    },
+    new AbortController().signal
+  )
+  expect(peak).toBeGreaterThan(1)
+  expect(peak).toBeLessThanOrEqual(INTRODUCTION_ASSET_READ_CONCURRENCY)
+  expect(
+    parts
+      .filter(
+        (part): part is { asset: string; blob: Blob; as: 'text'; text: string } =>
+          typeof part !== 'string' &&
+          'as' in part &&
+          part.as === 'text' &&
+          typeof part.text === 'string'
+      )
+      .map((part) => part.text)
+  ).toEqual(assets.map((asset) => asset.name))
+})
+
+test('does not start more introduction reads after cancellation', async () => {
+  const assets = Array.from({ length: INTRODUCTION_ASSET_READ_CONCURRENCY * 2 }, (_, index) => ({
+    ...bitmap,
+    id: `att_cancel_${index}`,
+    name: `data/cancel-${index}.json`,
+    originalName: `cancel-${index}.json`,
+    mimeType: 'application/json' as const,
+    size: 2,
+    introductionPath: `data/cancel-${index}.json`
+  }))
+  const controller = new AbortController()
+  const pending: Array<() => void> = []
+  let calls = 0
+  const task = attachmentHtmlParts(
+    '<p>cancel</p>',
+    { ...index, introductionAssets: assets },
+    'att_note',
+    async () => {
+      calls++
+      await new Promise<void>((resolve) => pending.push(resolve))
+      return new Blob(['{}'])
+    },
+    controller.signal
+  )
+  for (let attempt = 0; calls < INTRODUCTION_ASSET_READ_CONCURRENCY && attempt < 100; attempt++)
+    await Bun.sleep(0)
+  expect(calls).toBe(INTRODUCTION_ASSET_READ_CONCURRENCY)
+  controller.abort()
+  pending.forEach((resolve) => {
+    resolve()
+  })
+  await expect(task).rejects.toThrow()
+  expect(calls).toBe(INTRODUCTION_ASSET_READ_CONCURRENCY)
 })

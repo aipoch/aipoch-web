@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
+import { INTRODUCTION_ASSET_READ_CONCURRENCY } from '@/lib/science-package/introduction-assets'
 import {
   INTRODUCTION_PROTOCOL,
   introductionOpens,
@@ -17,6 +18,17 @@ type PreviewProps = {
   slug: string
   index: AttachmentIndex
   readImage: ReadNoteImage
+}
+
+const INTRODUCTION_PREVIEW_TIMEOUT_MS = 30_000
+const INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS = 5 * 60_000
+
+function introductionPreviewTimeoutMs(assetCount: number): number {
+  const batches = Math.ceil(assetCount / INTRODUCTION_ASSET_READ_CONCURRENCY)
+  return Math.min(
+    INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS,
+    INTRODUCTION_PREVIEW_TIMEOUT_MS + batches * 5_000
+  )
 }
 
 export function AttachmentHtmlPreview(props: PreviewProps) {
@@ -67,7 +79,7 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
     const nonce = crypto.randomUUID()
     const acceptOpen = introductionOpens(nonce)
     let state: 'init' | 'loading' | 'ready' = 'init'
-    let timeout = window.setTimeout(() => fail(), 30_000)
+    let timeout = window.setTimeout(() => fail(), INTRODUCTION_PREVIEW_TIMEOUT_MS)
     signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true })
     channel.port1.onmessage = ({ data: message }) => {
       if (signal.aborted) return
@@ -78,7 +90,10 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
         void attachmentHtmlParts(text, index, file.id, readImage, signal)
           .then((parts) => {
             if (signal.aborted) return
-            timeout = window.setTimeout(() => fail(), 30_000)
+            timeout = window.setTimeout(
+              () => fail(),
+              introductionPreviewTimeoutMs(index.introductionAssets?.length ?? 0)
+            )
             channel.port1.postMessage({ parts, nonce })
           })
           .catch(fail)

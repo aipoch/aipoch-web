@@ -2,6 +2,7 @@
 export const INTRODUCTION_ASSET_LIMIT = 256
 export const INTRODUCTION_ASSET_BYTES = 8 * 1024 ** 2
 export const INTRODUCTION_TOTAL_BYTES = 64 * 1024 ** 2
+export const INTRODUCTION_ASSET_READ_CONCURRENCY = 8
 const types = new Map(
   Object.entries({
     png: 'image/png',

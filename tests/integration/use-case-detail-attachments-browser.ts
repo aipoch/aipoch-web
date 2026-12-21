@@ -956,6 +956,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         size: 16 * 1024 ** 2
       }))
       const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>HTML field notes</title>
+      <link rel="stylesheet" href="./styles/main.css">
       <style>
         body { font: 16px system-ui; margin: 24px; background: #f5fafb; color: #16343b }
         h2 { color: #135770 } svg { width: 220px; display: block }
@@ -1013,7 +1014,11 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${caseBase}extracted/manifest.json`, async (route) => {
         const response = await route.fetch()
         const manifest = await response.json()
-        manifest.requiredFeatures.push('attachment-resources-v1', 'attachment-introduction-html-v1')
+        manifest.requiredFeatures.push(
+          'attachment-resources-v1',
+          'attachment-introduction-html-v1',
+          'attachment-introduction-directory-v1'
+        )
         await route.fulfill({ response, json: manifest })
       })
       const budgetRequests: string[] = []
@@ -1028,9 +1033,35 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${base}attachment.json`, async (route) => {
         const response = await route.fetch()
         const index = await response.json()
-        const note = index.files.find(({ name }: { name: string }) => name === 'introduction.md')
         const plot = index.files.find(({ name }: { name: string }) => name === fileName.image)
-        index.introductionFormat = 'html'
+        const cssText = '@font-face{font-family:regression;src:url("./font.woff2")}'
+        const fontText = 'font'
+        index.schemaVersion = 2
+        index.files = index.files.filter(({ name }: { name: string }) => name !== 'introduction.md')
+        index.introduction = {
+          format: 'html',
+          entry: 'introduction.html',
+          files: [
+            {
+              path: 'introduction.html',
+              size: Buffer.byteLength(html),
+              sha256: Bun.CryptoHasher.hash('sha256', html, 'hex'),
+              mimeType: 'text/html'
+            },
+            {
+              path: 'styles/main.css',
+              size: Buffer.byteLength(cssText),
+              sha256: Bun.CryptoHasher.hash('sha256', cssText, 'hex'),
+              mimeType: 'text/css'
+            },
+            {
+              path: 'styles/font.woff2',
+              size: Buffer.byteLength(fontText),
+              sha256: Bun.CryptoHasher.hash('sha256', fontText, 'hex'),
+              mimeType: 'font/woff2'
+            }
+          ]
+        }
         plot.name = 'figure.png'
         index.files.push(
           {
@@ -1049,15 +1080,6 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
             resource: { kind: 'skill', id: 'test', name: 'Packaged test skill' }
           },
           {
-            ...note,
-            id: 'att_htmlNote',
-            name: 'introduction.html',
-            originalName: 'introduction.html',
-            mimeType: 'text/html',
-            size: Buffer.byteLength(html),
-            sha256: Bun.CryptoHasher.hash('sha256', html, 'hex')
-          },
-          {
             ...plot,
             id: 'att_brokenPlot',
             name: 'broken-plot.png',
@@ -1067,7 +1089,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         )
         await route.fulfill({ response, json: index })
       })
-      await context.route(`${base}introduction.html`, (route) =>
+      await context.route(`${base}introduction/introduction.html`, (route) =>
         route.fulfill({
           body: html,
           contentType: 'text/html',
@@ -1077,6 +1099,19 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${base}broken-plot.png`, (route) =>
         route.fulfill({
           body: 'Invalid image bytes',
+          headers: { 'Access-Control-Allow-Origin': web }
+        })
+      )
+      await context.route(`${base}introduction/styles/main.css`, (route) =>
+        route.fulfill({
+          body: '@font-face{font-family:regression;src:url("./font.woff2")}',
+          contentType: 'text/css',
+          headers: { 'Access-Control-Allow-Origin': web }
+        })
+      )
+      await context.route(`${base}introduction/styles/font.woff2`, (route) =>
+        route.fulfill({
+          body: 'font',
           headers: { 'Access-Control-Allow-Origin': web }
         })
       )
@@ -1101,6 +1136,27 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         const frame = preview.frameLocator('[title="HTML introduction document"]')
         const heading = frame.getByRole('heading', { name: 'HTML field notes' })
         await expect(heading).toBeVisible()
+        let documentFrame = page.mainFrame()
+        for (const candidate of page.frames()) {
+          if ((await candidate.getByRole('heading', { name: 'HTML field notes' }).count()) > 0) {
+            documentFrame = candidate
+            break
+          }
+        }
+        expect(await documentFrame.getByRole('heading', { name: 'HTML field notes' }).count()).toBe(
+          1
+        )
+        const cssRules = await documentFrame.evaluate(() =>
+          Array.from(document.styleSheets).flatMap((sheet) => {
+            try {
+              return Array.from(sheet.cssRules, (rule) => rule.cssText)
+            } catch {
+              return []
+            }
+          })
+        )
+        expect(cssRules.join('\n')).toContain('blob:null/')
+        expect(cssRules.join('\n')).not.toContain('undefined')
         await expect(heading).toHaveCSS('color', 'rgb(19, 87, 112)')
         await expect(frame.getByRole('img', { name: 'Seedling height chart' })).toBeVisible()
         const pixel = await frame.locator('canvas').evaluate((element) => {
