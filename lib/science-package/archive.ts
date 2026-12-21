@@ -1,7 +1,7 @@
 import type { UseCasePackage } from '../use-case-types'
 import { ATTACHMENT_INDEX, isAttachmentName, MAX_ATTACHMENT_FILES } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
-import { INTRODUCTION_ASSET_LIMIT, validIntroductionPath } from './introduction-assets'
+import { validIntroductionPath } from './introduction-assets'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
 
@@ -13,7 +13,7 @@ const ENTRY_PATH =
 // Bound untrusted decompression and JSON allocations while allowing the 650 MiB release.
 export const MAX_ARCHIVE_BYTES = 1024 ** 3
 export const MAX_INVENTORY = 10_000
-const MAX_MEMBERS = MAX_INVENTORY + MAX_ATTACHMENT_FILES + 7 + 9 * INTRODUCTION_ASSET_LIMIT // Native index and archive metadata
+const MAX_MEMBERS = MAX_INVENTORY + MAX_ATTACHMENT_FILES + 7 // Native index and archive metadata
 const MAX_EXPANDED_BYTES = 2 * 1024 ** 3
 const MAX_JSON_BYTES = 128 * 1024 ** 2
 const JSON_ENTRIES = new Set(['manifest.json', 'session.json', 'records.json', ATTACHMENT_INDEX])
