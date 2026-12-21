@@ -1033,6 +1033,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${base}attachment.json`, async (route) => {
         const response = await route.fetch()
         const index = await response.json()
+        const note = index.files.find(({ name }: { name: string }) => name === 'introduction.md')
         const plot = index.files.find(({ name }: { name: string }) => name === fileName.image)
         const cssText = '@font-face{font-family:regression;src:url("./font.woff2")}'
         const fontText = 'font'
