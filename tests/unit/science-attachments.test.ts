@@ -769,3 +769,34 @@ test('verifies an introduction-only directory separately from business attachmen
     expect(() => parseAttachmentIndex(index, manifest.requiredFeatures)).toThrow()
   }
 })
+
+test('accepts an introduction directory with more than 257 members', () => {
+  const index = {
+    schemaVersion: 2 as const,
+    projectId: 'project',
+    sessionId: 'session',
+    revision: 1,
+    categories: [],
+    files: [],
+    introduction: {
+      format: 'html' as const,
+      entry: 'introduction.html',
+      files: [
+        { path: 'introduction.html', size: payload.length, sha256, mimeType: 'text/html' },
+        ...Array.from({ length: 299 }, (_, i) => ({
+          path: `assets/${i}.png`,
+          size: payload.length,
+          sha256,
+          mimeType: 'image/png'
+        }))
+      ]
+    }
+  }
+
+  const parsed = parseAttachmentIndex(index, [
+    'attachment',
+    'attachment-introduction-directory-v1',
+    htmlFeature
+  ])
+  expect(parsed.introductionAssets).toHaveLength(299)
+})

@@ -23,11 +23,11 @@ type PreviewProps = {
 const INTRODUCTION_PREVIEW_TIMEOUT_MS = 30_000
 const INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS = 5 * 60_000
 
-function introductionPreviewTimeoutMs(assetCount: number): number {
+export function introductionPreviewTimeoutMs(assetCount: number): number {
   const batches = Math.ceil(assetCount / INTRODUCTION_ASSET_READ_CONCURRENCY)
   return Math.min(
     INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS,
-    INTRODUCTION_PREVIEW_TIMEOUT_MS + batches * 5_000
+    INTRODUCTION_PREVIEW_TIMEOUT_MS + batches * 20_000
   )
 }
 
@@ -79,21 +79,19 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
     const nonce = crypto.randomUUID()
     const acceptOpen = introductionOpens(nonce)
     let state: 'init' | 'loading' | 'ready' = 'init'
-    let timeout = window.setTimeout(() => fail(), INTRODUCTION_PREVIEW_TIMEOUT_MS)
+    const timeout = window.setTimeout(
+      () => fail(),
+      introductionPreviewTimeoutMs(index.introductionAssets?.length ?? 0)
+    )
     signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true })
     channel.port1.onmessage = ({ data: message }) => {
       if (signal.aborted) return
       if (state === 'init') {
         if (message?.nonce !== nonce || !supportsIntroduction(message)) return fail()
         state = 'loading'
-        window.clearTimeout(timeout)
         void attachmentHtmlParts(text, index, file.id, readImage, signal)
           .then((parts) => {
             if (signal.aborted) return
-            timeout = window.setTimeout(
-              () => fail(),
-              introductionPreviewTimeoutMs(index.introductionAssets?.length ?? 0)
-            )
             channel.port1.postMessage({ parts, nonce })
           })
           .catch(fail)

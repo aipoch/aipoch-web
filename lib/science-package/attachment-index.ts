@@ -201,7 +201,6 @@ function expandIntroduction(raw: DirectoryIndex): AttachmentIndex {
         ['introduction', 'introduction.md', 'introduction.html'].includes(keyFor(f.name))
     ) ||
     !Array.isArray(introduction.files) ||
-    introduction.files.length > 257 ||
     introduction.files.some(
       (f) =>
         !f ||
