@@ -240,7 +240,7 @@ export function OverviewPanel() {
         <figcaption>
           <b>{'Figure 1.'}</b>
           {
-            'Twelve tests, thirteen results. Each row names the record we compare against and the basis of that comparison; rows marked New were added in November 2026.'
+            'Twelve tests, thirteen results. Each row names the record we compare against and the basis of that comparison.'
           }
         </figcaption>
       </figure>

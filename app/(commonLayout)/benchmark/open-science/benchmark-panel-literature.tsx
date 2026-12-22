@@ -108,7 +108,7 @@ export function LiteraturePanel() {
         </figcaption>
       </figure>
       <div className="col" id="litqa-qa">
-        <span className="kicker">{'New · November 2026'}</span>
+        <span className="kicker">{'New'}</span>
         <h3>{'LitQA2-FullText: answer the question, not only find the paper'}</h3>
         <p>
           {

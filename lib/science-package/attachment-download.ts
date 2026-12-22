@@ -4,6 +4,7 @@ import {
   ATTACHMENT_FEATURE,
   ATTACHMENT_SUBFEATURES,
   type AttachmentFile,
+  type AttachmentIdentity,
   type AttachmentIndex,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
@@ -164,6 +165,29 @@ export async function loadAttachmentIndex(
   const index = parseAttachmentIndex(await readJson(response, 128 * 1024 ** 2), source.features)
   assertSameAttachmentSession(index, source.identity)
   return visibleAttachmentIndex(index)
+}
+
+// A failed initial check should leave the optional attachment entry hidden.
+export async function preflightAttachments(
+  extractedBaseUrl: string,
+  signal: AbortSignal,
+  expected?: AttachmentIdentity
+) {
+  let stage = 'manifest'
+  try {
+    const source = await discoverAttachments(extractedBaseUrl, signal)
+    if (!source) return null
+    assertSameAttachmentSession(source.identity, expected)
+    stage = 'index'
+    const index = await loadAttachmentIndex(source, signal)
+    return index ? { source, index } : null
+  } catch (error) {
+    const name = error instanceof Error ? error.name : 'UnknownError'
+    if (!signal.aborted && name !== 'AbortError' && name !== 'TimeoutError')
+      // biome-ignore lint/suspicious/noConsole: Optional metadata failures stay out of the UI.
+      console.warn('[use-case-attachments] preflight.failed', { stage, name })
+    return null
+  }
 }
 
 export class AttachmentMismatch extends Error {
