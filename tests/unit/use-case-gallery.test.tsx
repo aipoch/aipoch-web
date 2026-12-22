@@ -188,26 +188,26 @@ test('server-renders the carousel from the catalog with covers and a slot for mi
 
 test('only published 3D Lab cards link directly to the scene, including beyond the carousel', async () => {
   const base = 'https://assets.example/labs'
-  const labs = entries.slice(0, 6).map((item) => ({
+  const labs = entries.slice(0, 7).map((item) => ({
     ...item,
     catalogKey: '3-d-lab',
     labManifestUrl: `${base}/${item.slug}/lab.json`
   }))
   result = [
     ...labs,
-    { ...entries[6], catalogKey: '3-d-lab' },
-    { ...entries[7], catalogKey: 'ai-research', labManifestUrl: `${base}/other/lab.json` },
-    { ...entries[8], catalogKey: 'ai-research' }
+    { ...entries[7], catalogKey: '3-d-lab' },
+    { ...entries[8], catalogKey: 'ai-research', labManifestUrl: `${base}/other/lab.json` },
+    { ...entries[9], catalogKey: 'ai-research' }
   ]
   for (const category of [undefined, '3-d-lab']) {
     const [, grid] = (await render('2', category)).split('aria-label="Use case gallery"')
-    expect(grid.match(/data-testid="video-play-indicator"/g)).toHaveLength(6)
+    expect(grid.match(/data-testid="video-play-indicator"/g)).toHaveLength(labs.length)
     expect(grid).not.toContain('<video')
     for (const lab of labs) expect(grid).toContain(`href="${base}/${lab.slug}/index.html"`)
-    expect(grid).toContain('href="/open-science/use-cases/research-7"')
+    expect(grid).toContain('href="/open-science/use-cases/research-8"')
     if (!category) {
-      expect(grid).toContain('href="/open-science/use-cases/research-8"')
       expect(grid).toContain('href="/open-science/use-cases/research-9"')
+      expect(grid).toContain('href="/open-science/use-cases/research-10"')
       expect(grid).not.toContain(`${base}/other/index.html`)
     }
   }
