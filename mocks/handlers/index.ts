@@ -1,6 +1,7 @@
 import { http, passthrough } from 'msw'
 import { browserImportHandlers } from './browser-import'
 import { contentHandlers, downloadHandlers } from './content'
+import { indexNowHandlers } from './indexnow'
 import { leaderboardHandlers } from './leaderboards'
 import { json, missing } from './shared'
 import { skillHandlers } from './skills'
@@ -16,6 +17,7 @@ export const interceptionHandlers = (origin: string) => [
   ...browserImportHandlers(origin),
   ...skillHandlers(origin),
   ...contentHandlers(origin),
+  ...indexNowHandlers,
   ...leaderboardHandlers(origin),
   // A single adapter owns manifest revisions and navigational image requests.
   http.all(`${origin}/use-case-manifest/*`, () => passthrough()),

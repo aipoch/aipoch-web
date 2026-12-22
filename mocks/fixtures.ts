@@ -17,6 +17,15 @@ export const useCaseManifest: UseCaseManifestItem[] = manifestSample
 // Fixed sample dates describe fixtures, never live product releases or page edits.
 export const fixtureDate = '2026-09-01T00:00:00.000Z'
 
+export const indexNowFixture = {
+  host: 'aipoch.com',
+  key: 'mock-indexnow-only',
+  pages: [
+    { loc: 'https://aipoch.com', lastmod: fixtureDate },
+    { loc: 'https://aipoch.com/benchmark/open-science', lastmod: '2026-11-16' }
+  ]
+} as const
+
 export const categories = [
   { id: 'research', name: 'Medical Research' },
   { id: 'clinical', name: 'Clinical Practice' },
