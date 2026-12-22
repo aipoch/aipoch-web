@@ -16,6 +16,7 @@ import {
   previewAttachmentBlob,
   previewAttachmentText,
   readHtmlIntroduction,
+  readNoteResource,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
 import {
@@ -118,11 +119,8 @@ function AttachmentList({
   }
 
   const readNoteImage = useCallback(
-    async (file: AttachmentFile, signal: AbortSignal) => {
-      if ('base' in source) return previewAttachmentBlob(source.base, file, signal)
-      const blob = source.files[file.id]
-      if (!blob) throw new Error('The verified package is missing this image.')
-      return blob
+    async (file: AttachmentFile | string, signal: AbortSignal) => {
+      return readNoteResource('base' in source ? source.base : source.files, file, signal)
     },
     [source]
   )
@@ -348,6 +346,7 @@ function AttachmentList({
                     />
                   ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
                     <AttachmentNote
+                      fileId={preview.file.id}
                       index={index}
                       slug={slug}
                       text={preview.text}

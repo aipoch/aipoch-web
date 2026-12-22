@@ -75,9 +75,9 @@ function VerifiedImage({
   label,
   requestImage
 }: {
-  file: AttachmentFile
+  file: AttachmentFile | string
   label: string
-  requestImage: (file: AttachmentFile) => Promise<string>
+  requestImage: (file: AttachmentFile | string) => Promise<string>
 }) {
   const [url, setUrl] = useState<string | null>()
   useEffect(() => {
@@ -102,11 +102,13 @@ function VerifiedImage({
 }
 
 export function AttachmentNote({
+  fileId,
   text,
   slug,
   index,
   readImage
 }: {
+  fileId?: string
   text: string
   slug: string
   index: AttachmentIndex
@@ -143,19 +145,9 @@ export function AttachmentNote({
   ) => {
     const target = resolveNoteTarget(src, index, noteId)
     const label = alt || 'Image'
-    const path = src && introductionAssetPath(src)
+    const path = noteId && fileId === noteId && src && introductionAssetPath(src)
     if (path) {
-      const asset = index.introductionAssets?.find((file) => file.name === path)
-      return asset ? (
-        <VerifiedImage
-          key={asset.id + asset.sha256}
-          file={asset}
-          label={label}
-          requestImage={images.url}
-        />
-      ) : (
-        <UnavailableImage label={label} />
-      )
+      return <VerifiedImage key={path} file={path} label={label} requestImage={images.url} />
     }
     if (target?.type === 'reference') return link(src, label, appearance)
     if (target?.type !== 'file')

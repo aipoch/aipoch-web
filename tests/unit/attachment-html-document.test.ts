@@ -7,8 +7,8 @@ import {
   MAX_HTML_INTRODUCTION_BYTES,
   readHtmlIntroduction
 } from '@/lib/science-package/attachment-download'
-import { INTRODUCTION_ASSET_READ_CONCURRENCY } from '@/lib/science-package/introduction-assets'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
+import { INTRODUCTION_ASSET_READ_CONCURRENCY } from '@/lib/science-package/introduction-assets'
 
 const bitmap: AttachmentFile = {
   id: 'att_bitmap',
@@ -42,7 +42,7 @@ test('HTML image preparation preserves authored source and reads equivalent BMP 
     index,
     'att_note',
     async (file) => {
-      read.push(file)
+      if (typeof file !== 'string') read.push(file)
       return new Blob(['x'])
     },
     signal
@@ -115,33 +115,25 @@ test('reads HTML as strict UTF-8 at exactly eight MiB and rejects one extra byte
 })
 
 test('prepares stylesheet dependencies, data and scripts separately from same-name business images', async () => {
-  const asset = (path: string, mimeType: string): AttachmentFile => ({
-    ...bitmap,
-    id: `att_${path.split('/')[0]}`,
-    name: path,
-    introductionPath: path,
-    mimeType
-  })
-  const assets = [
-    asset('images/plot.png', 'image/png'),
-    asset('styles/main.css', 'text/css'),
-    asset('data/series.json', 'application/json'),
-    asset('scripts/main.js', 'text/javascript')
-  ]
   const files = [{ ...bitmap, name: 'plot.png' }]
   const contents: Record<string, string> = {
     'images/plot.png': 'mark',
-    'styles/main.css': 'b{background:url(../images/plot.png)}',
-    'data/series.json': '[1,2]',
+    'styles/main.css':
+      'b{background:url(../images/plot.png)}@font-face{src:url(../fonts/inter.woff2)}',
+    'fonts/inter.woff2': 'font',
     'scripts/main.js': 'void 0',
     'plot.png': 'data'
   }
   const prepare = (html: string) =>
     attachmentHtmlParts(
       html,
-      { ...index, files, introductionAssets: assets },
+      { ...index, files },
       'att_note',
-      async (file) => new Blob([contents[file.name]]),
+      async (file) => {
+        const name = typeof file === 'string' ? file : file.name
+        if (!contents[name]) throw new Error('Missing dependency')
+        return new Blob([contents[name]])
+      },
       signal
     )
   const parts = await prepare(
@@ -150,11 +142,17 @@ test('prepares stylesheet dependencies, data and scripts separately from same-na
   const members = parts.filter((p) => typeof p !== 'string')
   expect(members).toMatchObject([
     { asset: 'images/plot.png', as: 'image' },
-    { asset: 'data/series.json', as: 'text', text: '[1,2]' },
+    { asset: 'fonts/inter.woff2', as: 'font' },
     {
       asset: 'styles/main.css',
       as: 'href',
-      css: ['b{background:', { path: 'images/plot.png' }, '}']
+      css: [
+        'b{background:',
+        { path: 'images/plot.png' },
+        '}@font-face{src:',
+        { path: 'fonts/inter.woff2' },
+        '}'
+      ]
     },
     { asset: 'scripts/main.js', as: 'src' },
     { asset: 'images/plot.png', as: 'src' },
@@ -167,61 +165,45 @@ test('prepares stylesheet dependencies, data and scripts separately from same-na
 })
 
 test('reads many introduction assets with bounded concurrency and preserves order', async () => {
-  const assets = Array.from({ length: INTRODUCTION_ASSET_READ_CONCURRENCY * 4 }, (_, index) => ({
-    ...bitmap,
-    id: `att_asset_${index}`,
-    name: `data/${index}.json`,
-    originalName: `${index}.json`,
-    mimeType: 'application/json' as const,
-    size: 2,
-    introductionPath: `data/${index}.json`
-  }))
+  const assets = Array.from(
+    { length: INTRODUCTION_ASSET_READ_CONCURRENCY * 4 },
+    (_, i) => `assets/${i}.png`
+  )
   let active = 0
   let peak = 0
   const parts = await attachmentHtmlParts(
-    '<p>slow assets</p>',
-    { ...index, introductionAssets: assets },
+    assets.map((path) => `<img src="${path}">`).join(''),
+    index,
     'att_note',
     async (file) => {
       active++
       peak = Math.max(peak, active)
       await Bun.sleep(10)
       active--
-      return new Blob([file.name])
+      return new Blob([String(file)])
     },
     new AbortController().signal
   )
   expect(peak).toBeGreaterThan(1)
   expect(peak).toBeLessThanOrEqual(INTRODUCTION_ASSET_READ_CONCURRENCY)
   expect(
-    parts
-      .filter(
-        (part): part is { asset: string; blob: Blob; as: 'text'; text: string } =>
-          typeof part !== 'string' &&
-          'as' in part &&
-          part.as === 'text' &&
-          typeof part.text === 'string'
-      )
-      .map((part) => part.text)
-  ).toEqual(assets.map((asset) => asset.name))
+    parts.flatMap((part) =>
+      typeof part !== 'string' && 'as' in part && part.as === 'image' ? [part.asset] : []
+    )
+  ).toEqual(assets)
 })
 
 test('does not start more introduction reads after cancellation', async () => {
-  const assets = Array.from({ length: INTRODUCTION_ASSET_READ_CONCURRENCY * 2 }, (_, index) => ({
-    ...bitmap,
-    id: `att_cancel_${index}`,
-    name: `data/cancel-${index}.json`,
-    originalName: `cancel-${index}.json`,
-    mimeType: 'application/json' as const,
-    size: 2,
-    introductionPath: `data/cancel-${index}.json`
-  }))
+  const assets = Array.from(
+    { length: INTRODUCTION_ASSET_READ_CONCURRENCY * 2 },
+    (_, i) => `assets/${i}.png`
+  )
   const controller = new AbortController()
   const pending: Array<() => void> = []
   let calls = 0
   const task = attachmentHtmlParts(
-    '<p>cancel</p>',
-    { ...index, introductionAssets: assets },
+    assets.map((path) => `<img src="${path}">`).join(''),
+    index,
     'att_note',
     async () => {
       calls++
@@ -239,4 +221,44 @@ test('does not start more introduction reads after cancellation', async () => {
   })
   await expect(task).rejects.toThrow()
   expect(calls).toBe(INTRODUCTION_ASSET_READ_CONCURRENCY)
+})
+
+test('queues dynamic reads, delivers every reply and preserves inert legacy styles', async () => {
+  const { introductionRequests } = await import('@/lib/science-package/introduction-runtime')
+  let active = 0,
+    peak = 0
+  const replies: string[] = []
+  const { promise, resolve } = Promise.withResolvers<void>()
+  const request = introductionRequests('preview', signal, async (path) => {
+    peak = Math.max(peak, ++active)
+    await Bun.sleep(2)
+    active--
+    return new Blob([path])
+  })
+  const port = {
+    postMessage: ({ value }: { value: string }) => {
+      replies.push(value)
+      if (replies.length === 20) resolve()
+    }
+  } as MessagePort
+  for (let serial = 1; serial <= 20; serial++)
+    request(
+      { type: 'asset', serial, nonce: 'preview', path: 'data/result.json', image: false },
+      port
+    )
+  await promise
+  expect(peak).toBe(INTRODUCTION_ASSET_READ_CONCURRENCY)
+  expect(new Set(replies)).toEqual(new Set(['data/result.json']))
+  const content = '<style>@import "legacy.css";body{background:url(./logo.png)}</style><p>Notes</p>'
+  expect(
+    await attachmentHtmlParts(
+      content,
+      index,
+      'att_note',
+      async () => {
+        throw new Error('Unexpected read')
+      },
+      signal
+    )
+  ).toEqual([content])
 })

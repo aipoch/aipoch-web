@@ -7,12 +7,13 @@ import {
   type AttachmentIndex,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
-  attachmentMemberName,
   isAttachmentIdentity,
+  isAttachmentName,
   parseAttachmentIndex,
   visibleAttachmentIndex
 } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
+import { validIntroductionAssets } from './introduction-assets'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
 
@@ -93,11 +94,58 @@ export async function discoverAttachments(
 }
 
 export function attachmentUrl(base: string, file: string | AttachmentFile) {
-  const name = typeof file === 'string' ? file : attachmentMemberName(file)
-  const segments = typeof file !== 'string' && file.introductionPath ? name.split('/') : [name]
-  if (segments.some((s) => !s || s === '.' || s === '..'))
+  const name = typeof file === 'string' ? file : file.name
+  if (name !== 'attachment.json' && !isAttachmentName(name))
     throw new Error('Invalid attachment path.')
-  return new URL(segments.map(encodeURIComponent).join('/'), base).href
+  return new URL(encodeURIComponent(name), base).href
+}
+
+export function directoryUrl(base: string, path: string) {
+  if (!validIntroductionAssets([{ path, size: 1 }], 'html'))
+    throw new Error('Invalid introduction path.')
+  return new URL(`introduction/${path.split('/').map(encodeURIComponent).join('/')}`, base).href
+}
+
+// CDN and verified archive previews use the same path boundary. Only indexed files use IDs.
+export async function readNoteResource(
+  source: string | Record<string, Blob>,
+  file: AttachmentFile | string,
+  signal: AbortSignal
+) {
+  signal.throwIfAborted()
+  if (typeof file !== 'string') {
+    if (typeof source === 'string') return previewAttachmentBlob(source, file, signal)
+    const blob = source[file.id]
+    if (!blob) throw new Error('The verified package is missing this image.')
+    return blob
+  }
+  if (!validIntroductionAssets([{ path: file, size: 1 }], 'html'))
+    throw new Error('Invalid introduction path.')
+  if (typeof source !== 'string') {
+    const blob = source[`attachment/introduction/${file}`]
+    if (!blob || !blob.size || blob.size > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
+      throw new Error(`Unavailable introduction resource: ${file}`)
+    return blob
+  }
+  await waitForBrowserMock()
+  const response = await fetchReplayResponse(directoryUrl(source, file), signal)
+  if (!response.ok || !response.body)
+    throw new Error(`Introduction resource HTTP ${response.status}: ${file}`)
+  let length = 0
+  const stream = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        length += chunk.byteLength
+        if (length > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
+          throw new Error('Introduction resource exceeds the browser limit.')
+        controller.enqueue(chunk)
+      }
+    })
+  )
+  const blob = await new Response(stream).blob()
+  signal.throwIfAborted()
+  if (!blob.size) throw new Error(`Empty introduction resource: ${file}`)
+  return blob
 }
 
 type AttachmentSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
@@ -174,11 +222,18 @@ export async function downloadVerifiedAttachmentBlob(
   refresh = false
 ) {
   await waitForBrowserMock()
-  const response = await fetchReplayResponse(
+  let response = await fetchReplayResponse(
     attachmentUrl(base, file),
     signal,
     refresh ? 'reload' : undefined
   )
+  if (response.status === 404 && /^(introduction[.]html|introduction[.]md)$/.test(file.name)) {
+    response = await fetchReplayResponse(
+      new URL(`introduction/${file.name}`, base),
+      signal,
+      refresh ? 'reload' : undefined
+    )
+  }
   if (!response.ok || !response.body)
     throw new Error(`Attachment download HTTP ${response.status}.`)
   const hash = new Sha256()

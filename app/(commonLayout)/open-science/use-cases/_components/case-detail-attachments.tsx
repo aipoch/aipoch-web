@@ -30,6 +30,7 @@ import {
   MAX_HTML_INTRODUCTION_BYTES,
   previewAttachmentBlob,
   readHtmlIntroduction,
+  readNoteResource,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
 import {
@@ -212,12 +213,13 @@ function DetailAttachmentPanel({
   const [panel, setPanel] = useState<Panel>()
   const file = panel && 'file' in panel ? panel.file : undefined
   const readNoteImage = useCallback(
-    async (file: AttachmentFile, signal: AbortSignal) => {
-      if (listing && 'source' in listing)
-        return previewAttachmentBlob(listing.source.base, file, signal)
-      const blob = listing?.files[file.id]
-      if (!blob) throw new Error('The verified package is missing this image.')
-      return blob
+    async (file: AttachmentFile | string, signal: AbortSignal) => {
+      if (!listing) throw new Error('Missing package attachments.')
+      return readNoteResource(
+        'source' in listing ? listing.source.base : listing.files,
+        file,
+        signal
+      )
     },
     [listing]
   )
@@ -650,6 +652,7 @@ function DetailAttachmentPanel({
           listing ? (
             <div className={styles.markdown}>
               <AttachmentNote
+                fileId={panel.file.id}
                 index={listing.index}
                 slug={slug}
                 text={panel.text}

@@ -1014,11 +1014,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${caseBase}extracted/manifest.json`, async (route) => {
         const response = await route.fetch()
         const manifest = await response.json()
-        manifest.requiredFeatures.push(
-          'attachment-resources-v1',
-          'attachment-introduction-html-v1',
-          'attachment-introduction-directory-v1'
-        )
+        manifest.requiredFeatures.push('attachment-resources-v1', 'attachment-introduction-html-v1')
         await route.fulfill({ response, json: manifest })
       })
       const budgetRequests: string[] = []
@@ -1035,34 +1031,14 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         const index = await response.json()
         const note = index.files.find(({ name }: { name: string }) => name === 'introduction.md')
         const plot = index.files.find(({ name }: { name: string }) => name === fileName.image)
-        const cssText = '@font-face{font-family:regression;src:url("./font.woff2")}'
-        const fontText = 'font'
-        index.schemaVersion = 2
-        index.files = index.files.filter(({ name }: { name: string }) => name !== 'introduction.md')
-        index.introduction = {
-          format: 'html',
-          entry: 'introduction.html',
-          files: [
-            {
-              path: 'introduction.html',
-              size: Buffer.byteLength(html),
-              sha256: Bun.CryptoHasher.hash('sha256', html, 'hex'),
-              mimeType: 'text/html'
-            },
-            {
-              path: 'styles/main.css',
-              size: Buffer.byteLength(cssText),
-              sha256: Bun.CryptoHasher.hash('sha256', cssText, 'hex'),
-              mimeType: 'text/css'
-            },
-            {
-              path: 'styles/font.woff2',
-              size: Buffer.byteLength(fontText),
-              sha256: Bun.CryptoHasher.hash('sha256', fontText, 'hex'),
-              mimeType: 'font/woff2'
-            }
-          ]
-        }
+        index.introductionFormat = 'html'
+        Object.assign(note, {
+          name: 'introduction.html',
+          originalName: 'introduction.html',
+          size: Buffer.byteLength(html),
+          sha256: Bun.CryptoHasher.hash('sha256', html, 'hex'),
+          mimeType: 'text/html'
+        })
         plot.name = 'figure.png'
         index.files.push(
           {
@@ -1090,7 +1066,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         )
         await route.fulfill({ response, json: index })
       })
-      await context.route(`${base}introduction/introduction.html`, (route) =>
+      await context.route(`${base}introduction.html`, (route) =>
         route.fulfill({
           body: html,
           contentType: 'text/html',

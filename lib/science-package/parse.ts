@@ -17,11 +17,12 @@ import {
   ATTACHMENT_SUBFEATURES,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
-  attachmentMemberName,
+  introductionName,
   isAttachmentIdentity,
   parseAttachmentIndex,
   visibleAttachmentIndex
 } from './attachment-index'
+import { validIntroductionAssets } from './introduction-assets'
 import { normalizeReviews, type ReviewRecords, reviewRecordsFrom } from './review-records'
 import { isReviewerCorrectionAttribution } from './reviewer'
 
@@ -236,24 +237,37 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     assertSameAttachmentSession(index, manifest.source)
     inventoried.add(ATTACHMENT_INDEX)
     const files: Record<string, Blob> = {}
-    for (const file of [...index.files, ...(index.introductionAssets ?? [])]) {
-      const path = `attachment/${attachmentMemberName(file)}`
-      const entry = objects.get(path)
+    const selected = introductionName(index)
+    const note = index.files.find((file) => file.name === selected)
+    const prefix = 'attachment/introduction/'
+    const assets: { path: string; size: number }[] = []
+    for (const [name, entry] of objects) {
+      if (!name.startsWith(prefix)) continue
+      if (!note || index.files.some((file) => file.name.toLowerCase() === 'introduction'))
+        throw new Error('Invalid introduction directory.')
+      const path = name.slice(prefix.length)
+      if (path === selected) {
+        if (entry.blob.size !== note.size || entry.checksum !== note.sha256)
+          throw new Error(`Attachment verification failed: ${name}`)
+      } else {
+        assets.push({ path, size: entry.blob.size })
+        files[name] = entry.blob
+      }
+      inventoried.add(name)
+    }
+    if (!validIntroductionAssets(assets, index.introductionFormat ?? 'md'))
+      throw new Error('Invalid introduction directory members.')
+    const visible = visibleAttachmentIndex(index)
+    for (const file of index.files) {
+      const path = `attachment/${file.name}`
+      const entry =
+        objects.get(path) ?? (file === note ? objects.get(prefix + selected) : undefined)
       if (!entry || entry.blob.size !== file.size || entry.checksum !== file.sha256)
         throw new Error(`Attachment verification failed: ${path}`)
-      if (file.introductionPath === 'introduction.html')
-        new TextDecoder('utf-8', { fatal: true }).decode(await entry.blob.arrayBuffer())
       inventoried.add(path)
-      files[file.id] = entry.blob
+      if (visible?.files.includes(file)) files[file.id] = entry.blob
     }
-    const visible = visibleAttachmentIndex(index)
-    if (visible)
-      attachments = {
-        index: visible,
-        files: Object.fromEntries(
-          [...visible.files, ...(visible.introductionAssets ?? [])].map(({ id }) => [id, files[id]])
-        )
-      }
+    if (visible) attachments = { index: visible, files }
   } else if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature))) {
     throw new Error('Invalid package attachment feature declaration.')
   }

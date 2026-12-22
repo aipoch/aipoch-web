@@ -717,86 +717,106 @@ test('omits a verified empty legacy HTML CDN index and retains genuine resource 
   }
 })
 
-test('verifies an introduction-only directory separately from business attachments', async () => {
+test('reads v1 entries and directory paths without manufacturing attachment IDs', async () => {
   const sample = await scienceAttachmentSample(1)
   const files = Object.fromEntries(
     [...sample.files].filter(([path]) => !path.startsWith('attachment/'))
   )
   const manifest = JSON.parse(files['manifest.json'].toString())
-  const feature = 'attachment-introduction-directory-v1'
-  manifest.requiredFeatures = ['attachment', feature, htmlFeature]
+  manifest.requiredFeatures = ['attachment', htmlFeature]
+  const note = {
+    id: 'att_note',
+    name: 'introduction.html',
+    originalName: 'introduction.html',
+    categoryId: null,
+    size: payload.length,
+    sha256,
+    mimeType: 'text/html',
+    addedAt: '2026-12-22T00:00:00Z'
+  }
   const index = {
-    schemaVersion: 2,
+    schemaVersion: 1 as const,
     projectId: manifest.source.projectId,
     sessionId: manifest.source.sessionId,
     revision: 1,
     categories: [],
-    files: [],
-    introduction: {
-      format: 'html',
-      entry: 'introduction.html',
-      files: [
-        { path: 'introduction.html', size: payload.length, sha256, mimeType: 'text/html' },
-        { path: 'assets/图标 #1.png', size: payload.length, sha256, mimeType: 'image/png' }
-      ]
-    }
+    files: [note],
+    introductionFormat: 'html' as const
   }
   files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
   files['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
-  for (const item of index.introduction.files)
-    files[`attachment/introduction/${item.path}`] = payload
+  files['attachment/introduction/introduction.html'] = payload
+  const icon = 'assets/图标 #1.png'
+  files[`attachment/introduction/${icon}`] = payload
   const read = () => readVerifiedPackage(new Blob([packScience(files) as BlobPart]))
   const { attachments } = await read()
-  expect(attachments?.index.files.map((file) => file.name)).toEqual(['introduction.html'])
-  const icon = attachments?.index.introductionAssets?.[0]
-  if (!icon || !attachments) throw new Error('Missing introduction icon.')
-  expect(icon.name).toBe('assets/图标 #1.png')
-  expect(await attachments.files[icon.id].text()).toBe(payload.toString())
-  const { attachmentUrl } = await import('../../lib/science-package/attachment-download')
-  expect(attachmentUrl('https://example.org/attachment/', icon)).toBe(
-    'https://example.org/attachment/introduction/assets/%E5%9B%BE%E6%A0%87%20%231.png'
+  expect(attachments?.index).toEqual(index)
+  if (!attachments) throw new Error('Missing note')
+  const { directoryUrl, readNoteResource } = await import(
+    '../../lib/science-package/attachment-download'
   )
-  expect(() => parseAttachmentIndex(index, ['attachment', htmlFeature])).toThrow()
-  files['attachment/introduction/assets/图标 #1.png'] = Buffer.alloc(payload.length)
+  const signal = new AbortController().signal
+  expect(await (await readNoteResource(attachments.files, icon, signal)).text()).toBe(
+    payload.toString()
+  )
+  const base = 'https://example.org/attachment/'
+  expect(directoryUrl(base, icon)).toBe(`${base}introduction/assets/%E5%9B%BE%E6%A0%87%20%231.png`)
+  expect(Object.keys(attachments.files).sort()).toEqual([
+    'att_note',
+    `attachment/introduction/${icon}`
+  ])
+  files['attachment/introduction.html'] = Buffer.alloc(payload.length)
   await expect(read()).rejects.toThrow('verification failed')
+  files['attachment/introduction.html'] = payload
   for (const path of [
     'attachment/logo.png',
     '../logo.png',
     'a/.hidden.png',
-    '.resources/logo.png'
-  ]) {
-    index.introduction.files[1].path = path
-    expect(() => parseAttachmentIndex(index, manifest.requiredFeatures)).toThrow()
+    '.resources/logo.png',
+    'assets/%252e%252e/a.png',
+    'assets/COM1.png',
+    'assets//logo.png',
+    'assets/e\u0301.png'
+  ])
+    expect(() => directoryUrl(base, path)).toThrow()
+  files['attachment/introduction/ASSETS/different.png'] = payload
+  await expect(read()).rejects.toThrow()
+})
+
+test('bounds directory downloads and rejects missing assets without falling back to business files', async () => {
+  const { readNoteResource } = await import('../../lib/science-package/attachment-download')
+  const fetch = spyOn(globalThis, 'fetch')
+  const controller = new AbortController()
+  try {
+    fetch
+      .mockResolvedValueOnce(new Response('ok'))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    const read = () =>
+      readNoteResource('https://example.org/attachment/', 'assets/logo.png', controller.signal)
+    expect(await (await read()).text()).toBe('ok')
+    await expect(read()).rejects.toThrow(/404/)
+    controller.abort()
+    await expect(read()).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(String(fetch.mock.calls[0][0])).toBe(
+      'https://example.org/attachment/introduction/assets/logo.png'
+    )
+  } finally {
+    fetch.mockRestore()
   }
 })
 
-test('accepts an introduction directory with more than 257 members', () => {
-  const index = {
-    schemaVersion: 2 as const,
-    projectId: 'project',
-    sessionId: 'session',
-    revision: 1,
-    categories: [],
-    files: [],
-    introduction: {
-      format: 'html' as const,
-      entry: 'introduction.html',
-      files: [
-        { path: 'introduction.html', size: payload.length, sha256, mimeType: 'text/html' },
-        ...Array.from({ length: 299 }, (_, i) => ({
-          path: `assets/${i}.png`,
-          size: payload.length,
-          sha256,
-          mimeType: 'image/png'
-        }))
-      ]
-    }
+test('accepts explicit PAX directories and validates their children', async () => {
+  const blocks: Buffer[] = []
+  for (const path of ['attachment/introduction/图片/', 'attachment/introduction/图片/logo.png']) {
+    const directory = path.endsWith('/')
+    const size = directory ? 0 : 1
+    const header = Buffer.alloc(512)
+    new Header({ path, type: directory ? 'Directory' : 'File', size, mode: 0o644 }).encode(header)
+    blocks.push(new Pax({ path, size }).encode() ?? Buffer.alloc(0), header)
+    if (!directory) blocks.push(Buffer.alloc(512))
   }
-
-  const parsed = parseAttachmentIndex(index, [
-    'attachment',
-    'attachment-introduction-directory-v1',
-    htmlFeature
-  ])
-  expect(parsed.introductionAssets).toHaveLength(299)
+  const archive = gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]))
+  const entries = await readArchive(new Blob([archive]))
+  expect([...entries.keys()]).toEqual(['attachment/introduction/图片/logo.png'])
 })

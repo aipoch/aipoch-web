@@ -8,6 +8,7 @@ import {
   introductionOpens,
   supportsIntroduction
 } from '@/lib/science-package/introduction-bootstrap'
+import { introductionRequests } from '@/lib/science-package/introduction-runtime'
 import { attachmentHtmlParts, HtmlIntroductionComplexityError } from './attachment-html-document'
 import type { ReadNoteImage } from './attachment-note-images'
 import { attachmentTabHref, resolveNoteTarget } from './attachment-note-target'
@@ -79,17 +80,20 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
     const nonce = crypto.randomUUID()
     const acceptOpen = introductionOpens(nonce)
     let state: 'init' | 'loading' | 'ready' = 'init'
-    const timeout = window.setTimeout(
-      () => fail(),
-      introductionPreviewTimeoutMs(index.introductionAssets?.length ?? 0)
-    )
+    const requestAsset = introductionRequests(nonce, signal, readImage)
+    let timeout = window.setTimeout(() => fail(), introductionPreviewTimeoutMs(0))
+    const budget = (count: number) => {
+      window.clearTimeout(timeout)
+      timeout = window.setTimeout(() => fail(), introductionPreviewTimeoutMs(count))
+    }
     signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true })
     channel.port1.onmessage = ({ data: message }) => {
       if (signal.aborted) return
+      if (state !== 'init' && requestAsset(message, channel.port1)) return
       if (state === 'init') {
         if (message?.nonce !== nonce || !supportsIntroduction(message)) return fail()
         state = 'loading'
-        void attachmentHtmlParts(text, index, file.id, readImage, signal)
+        void attachmentHtmlParts(text, index, file.id, readImage, signal, budget)
           .then((parts) => {
             if (signal.aborted) return
             channel.port1.postMessage({ parts, nonce })

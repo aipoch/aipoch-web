@@ -114,7 +114,8 @@ const paxAttachment = (bytes: Uint8Array) => {
   const size = fields.get('size')
   if (
     !path?.startsWith('attachment/') ||
-    (!isAttachmentName(path.slice('attachment/'.length)) && !directoryMember(path)) ||
+    (!isAttachmentName(path.slice('attachment/'.length)) &&
+      !directoryMember(path.replace(/\/$/, ''))) ||
     (size !== undefined && !/^\d+$/.test(size))
   )
     throw new Error('Invalid PAX attachment path or size.')
@@ -217,7 +218,7 @@ export async function readArchive(
       )
         throw new Error('Too many files in package.')
       if (
-        !pax &&
+        (pax?.size === undefined || pax.size === 0) &&
         type === 53 &&
         size === 0 &&
         (/^(objects|attachment|attachment\/introduction)\/?$/.test(path) ||
@@ -225,6 +226,7 @@ export async function readArchive(
       ) {
         const directory = path.replace(/\/$/, '')
         if (directories.has(directory)) throw new Error('Duplicate archive directory.')
+        pax = undefined
         directories.add(directory)
         continue
       }
