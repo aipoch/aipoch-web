@@ -1853,6 +1853,15 @@ describe('mock development end to end', () => {
     }
   }, 120000)
 
+  test('serves the public IndexNow verification file at the site root', async () => {
+    const response = await fetch(`${web}/indexnow.txt`, { redirect: 'error' })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toStartWith('text/plain')
+    const value = await response.text()
+    expect(/^[a-zA-Z0-9-]{8,128}$/.test(value.trim())).toBe(true)
+    expect(value === (await Bun.file('public/indexnow.txt').text())).toBe(true)
+  })
+
   test('IndexNow detects a new blog page and a newer skill in the Next sitemap', async () => {
     using job = mockIndexNow()
     const xml = await (await fetch(`${web}/sitemap.xml`)).text()

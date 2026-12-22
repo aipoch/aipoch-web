@@ -35,9 +35,10 @@ and mobile Chromium. Production `start` uses port 3000 by default (`PORT` overri
 
 ## IndexNow
 
-Before enabling notifications, have Operations serve the dedicated IndexNow key
-at [`/indexnow.txt`](https://aipoch.com/indexnow.txt) as plain UTF-8 text
-(HTTP 200, no redirects). Keep the key out of Git.
+Next.js serves [the public ownership proof](public/indexnow.txt) at
+[`/indexnow.txt`](https://aipoch.com/indexnow.txt) with each web release.
+Use only a dedicated IndexNow verification key here. To rotate it, replace
+the file with the new key as plain UTF-8 text and redeploy the website.
 
 [IndexNow](.github/workflows/indexnow.yml) checks the [live sitemap](https://aipoch.com/sitemap.xml)
 at 17 minutes past each hour on the main repository's default branch. The first run
