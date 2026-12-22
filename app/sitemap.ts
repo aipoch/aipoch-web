@@ -11,7 +11,10 @@ import { commonLayoutLastModified } from '@/lib/common-layout-metadata'
 import { INTERNAL_API_URL, SITE_DOMAIN } from '@/lib/config'
 import { guidePageLastModified } from '@/lib/guide-page-metadata'
 import { getAllGuides } from '@/lib/guides'
-import { getUseCaseOverviewLastModified } from '@/lib/use-case-overview-page-metadata'
+import {
+  getUseCaseOverviewLastModified,
+  THREE_BODY_PUBLICATION_DATE
+} from '@/lib/use-case-overview-page-metadata'
 import { fetchBlogSitemap } from '@/service/blog'
 import { fetchOpenScienceDownloadManifest } from '@/service/open-science-download'
 import { fetchUseCaseSitemapEntries } from '@/service/open-science-use-cases.server'
@@ -31,7 +34,11 @@ const UPDATED_LAB_ENTRIES = new Set([
 ])
 const GUIDED_LAB_LAST_MODIFIED = '2026-11-25'
 const GUIDED_LAB_OVERVIEW_LAST_MODIFIED = '2026-12-10'
-const INVARIANT_SUBSPACE_PUBLICATION_DATE = '2026-12-03'
+const THREE_BODY_SLUG = 'three-body-observatory'
+const labPublicationDates = new Map([
+  ['invariant-subspace-laboratory', '2026-12-03'],
+  [THREE_BODY_SLUG, THREE_BODY_PUBLICATION_DATE]
+])
 const OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED = '2026-12-18'
 const AGENT_SKILLS_LIST_LAST_MODIFIED = '2026-09-23'
 
@@ -88,13 +95,16 @@ const latestPageDate = (...values: Array<string | undefined>): string | undefine
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Let dynamic sources fail independently; do not invent an Open-Science update time when the manifest is unavailable.
-  const [skillsSitemap, blogSitemap, wikiRoutes, guides, releaseManifest] = await Promise.all([
-    fetchSkillsSitemap(),
-    fetchBlogSitemap({ baseUrl: `${SITE_DOMAIN}/blog` }),
-    fetchOpenScienceWikiSitemap(),
-    getAllGuides(),
-    fetchOpenScienceDownloadManifest().catch(() => null)
-  ])
+  const [skillsSitemap, blogSitemap, wikiRoutes, guides, releaseManifest, useCases] =
+    await Promise.all([
+      fetchSkillsSitemap(),
+      fetchBlogSitemap({ baseUrl: `${SITE_DOMAIN}/blog` }),
+      fetchOpenScienceWikiSitemap(),
+      getAllGuides(),
+      fetchOpenScienceDownloadManifest().catch(() => null),
+      fetchUseCaseSitemapEntries()
+    ])
+  const threeBodyPublished = useCases.some(({ slug }) => slug === THREE_BODY_SLUG)
   const openScienceReleaseDate = releaseManifest?.releaseDate
     ? toSchemaDate(releaseManifest.releaseDate, '')
     : undefined
@@ -125,7 +135,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }),
     withReliableLastModified({
       url: `${SITE_DOMAIN}/open-science/use-cases`,
-      lastModified: OPEN_SCIENCE_USE_CASES_LAST_MODIFIED,
+      lastModified: latestPageDate(
+        OPEN_SCIENCE_USE_CASES_LAST_MODIFIED,
+        threeBodyPublished ? THREE_BODY_PUBLICATION_DATE : undefined
+      ),
       changeFrequency: 'weekly',
       priority: 0.8
     }),
@@ -197,39 +210,33 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   )
 
   // Every published case has both an overview and an inspectable session.
-  const useCaseRoutes: MetadataRoute.Sitemap = (await fetchUseCaseSitemapEntries()).flatMap(
-    (useCase) => [
-      withReliableLastModified({
-        url: `${SITE_DOMAIN}/open-science/use-cases/${useCase.slug}`,
-        lastModified: latestPageDate(
-          useCase.slug === 'invariant-subspace-laboratory'
-            ? INVARIANT_SUBSPACE_PUBLICATION_DATE
-            : undefined,
-          useCase.labManifestUrl
-            ? GUIDED_LAB_OVERVIEW_LAST_MODIFIED
-            : OPEN_SCIENCE_CASE_DETAIL_LAST_MODIFIED,
-          UPDATED_LAB_ENTRIES.has(useCase.slug) ? '2026-12-04' : undefined,
-          useCase.labManifestUrl
-            ? GUIDED_LAB_LAST_MODIFIED
-            : getUseCaseOverviewLastModified(useCase.slug)
-        ),
-        changeFrequency: 'monthly',
-        priority: 0.7
-      }),
-      withReliableLastModified({
-        url: `${SITE_DOMAIN}/open-science/use-cases/${useCase.slug}/replay`,
-        lastModified: latestPageDate(
-          useCase.slug === 'invariant-subspace-laboratory'
-            ? INVARIANT_SUBSPACE_PUBLICATION_DATE
-            : undefined,
-          useCase.labManifestUrl ? GUIDED_LAB_LAST_MODIFIED : undefined,
-          OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED
-        ),
-        changeFrequency: 'monthly',
-        priority: 0.6
-      })
-    ]
-  )
+  const useCaseRoutes: MetadataRoute.Sitemap = useCases.flatMap((useCase) => [
+    withReliableLastModified({
+      url: `${SITE_DOMAIN}/open-science/use-cases/${useCase.slug}`,
+      lastModified: latestPageDate(
+        labPublicationDates.get(useCase.slug),
+        useCase.labManifestUrl
+          ? GUIDED_LAB_OVERVIEW_LAST_MODIFIED
+          : OPEN_SCIENCE_CASE_DETAIL_LAST_MODIFIED,
+        UPDATED_LAB_ENTRIES.has(useCase.slug) ? '2026-12-04' : undefined,
+        useCase.labManifestUrl
+          ? GUIDED_LAB_LAST_MODIFIED
+          : getUseCaseOverviewLastModified(useCase.slug, threeBodyPublished)
+      ),
+      changeFrequency: 'monthly',
+      priority: 0.7
+    }),
+    withReliableLastModified({
+      url: `${SITE_DOMAIN}/open-science/use-cases/${useCase.slug}/replay`,
+      lastModified: latestPageDate(
+        labPublicationDates.get(useCase.slug),
+        useCase.labManifestUrl ? GUIDED_LAB_LAST_MODIFIED : undefined,
+        OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED
+      ),
+      changeFrequency: 'monthly',
+      priority: 0.6
+    })
+  ])
 
   return [
     ...staticRoutes,

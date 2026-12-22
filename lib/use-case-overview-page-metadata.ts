@@ -121,7 +121,54 @@ const publicationOrderUpdates = new Set([
   'worm-longevity-genes-and-human-exceptional-longevity-evidence'
 ])
 
-export function getUseCaseOverviewLastModified(slug: string) {
+export const THREE_BODY_PUBLICATION_DATE = '2026-12-22'
+
+// Only these existing overviews gained a Three-Body card in their top three recommendations.
+const threeBodyRelatedUpdates = new Set([
+  '99-pure-does-molecular-handedness-matter',
+  'air-pollution-is-the-turning-point-real',
+  'aqsoldb-scaffold-novelty-and-aqueous-solubility-prediction',
+  'are-overdose-deaths-rising-because-america-is-aging',
+  'blood-metabolites-can-they-distinguish-cancer-from-polyps',
+  'can-20-pokemon-packs-guarantee-an-sir',
+  'can-a-fruit-fly-connectome-learn-cube-moves',
+  'can-jev-route-prompts-as-well-as-general-ll-ms',
+  'can-petal-length-identify-iris',
+  'can-we-forecast-mauna-loa-s-co2',
+  'can-we-reproduce-chinchilla-scaling',
+  'covid-19-case-counts-trend-or-reporting-noise',
+  'diet-diversity-does-the-gut-microbiome-differ',
+  'do-stop-losses-protect-nvda',
+  'egfr-potency-prediction-an-inspectable-pilot',
+  'florida-precipitation-and-nino-3-4-seasonal-association',
+  'from-brain-map-to-walking-fly',
+  'genomic-context-of-the-horvath-epigenetic-clock',
+  'google-project-suncatcher-where-does-the-heat-go',
+  'how-early-should-you-leave',
+  'how-often-do-job-posts-ask-for-proficiency',
+  'if-eth-fails-what-changes-for-maximum-parsimony-local-search',
+  'involved-versus-uninvolved-crohn-ileum-donor-aware-expression-assessment',
+  'light-on-how-fast-do-neurons-respond',
+  'mass-spectra-can-they-reveal-a-chemical-family',
+  'nvda-all-at-once-or-four-weeks',
+  'ocean-microbes-how-do-they-relate-to-nutrients',
+  'our-nearest-exoplanet-how-long-is-the-trip',
+  'pelican-on-a-bicycle-do-its-feet-stay-on-the-pedals',
+  'physical-activity-and-diabetes-among-us-adults-nhanes-20112018',
+  'ras-mutations-in-two-public-pancreatic-cohorts',
+  'registry-results-availability-in-completed-glioblastoma-trials',
+  'reproducing-the-dexamethasone-gene-response',
+  'spatial-immune-organization-and-breast-cancer-prognosis',
+  'the-100-k-cliff',
+  'the-matrix-multiplication-exponent-is-9-4-what-is-new-and-what-is-formalized',
+  'we-keep-arguing-in-the-studio-about-product-phot',
+  'weight-space-programming-did-every-math-problem-improve',
+  'which-planet-is-most-like-earth-and-who-decides',
+  'why-do-coffee-and-sleep-studies-disagree'
+])
+
+export function getUseCaseOverviewLastModified(slug: string, threeBodyPublished: boolean) {
+  if (threeBodyPublished && threeBodyRelatedUpdates.has(slug)) return THREE_BODY_PUBLICATION_DATE
   if (publicationOrderUpdates.has(slug)) return '2026-12-03'
   return '2026-11-19'
 }
