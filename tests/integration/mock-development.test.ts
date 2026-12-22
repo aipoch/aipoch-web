@@ -3,7 +3,9 @@ import { mkdirSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { expect as browserExpect, chromium, devices, type Page } from '@playwright/test'
+import { HttpResponse, http } from 'msw'
 import manifestSample from '../../mocks/fixtures/use-case-manifest.json'
+import { mockIndexNow } from '../indexnow'
 import {
   expectHiddenAfterResponse,
   verifyCaseDetailAttachmentIdentity,
@@ -1849,6 +1851,23 @@ describe('mock development end to end', () => {
       coverReady.resolve()
       await browser.close()
     }
+  }, 120000)
+
+  test('IndexNow detects a new blog page and a newer skill in the Next sitemap', async () => {
+    using job = mockIndexNow()
+    const xml = await (await fetch(`${web}/sitemap.xml`)).text()
+    const sitemap = http.get('https://aipoch.com/sitemap.xml', () => HttpResponse.xml(xml))
+    expect((await job.run(sitemap)).code).toBe(0)
+    const previous = await Bun.file(job.snapshot).json()
+    const blog = 'https://aipoch.com/blog/release-notes'
+    const skill = 'https://aipoch.com/agent-skills/literature-review'
+    expect(previous[blog]).toBeDefined()
+    expect(previous[skill]).toBeDefined()
+    delete previous[blog]
+    previous[skill] = 0
+    await Bun.write(job.snapshot, JSON.stringify(previous))
+    expect((await job.run(sitemap)).submissions).toEqual([[skill, blog]])
+    expect((await job.run(sitemap)).submissions).toEqual([])
   }, 120000)
 
   test('renders server data, linked details and sitemap without a business backend', async () => {

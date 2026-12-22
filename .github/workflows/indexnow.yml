@@ -1,0 +1,42 @@
+name: IndexNow
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+
+concurrency: indexnow-production
+
+jobs:
+  notify:
+    if: github.repository == 'aipoch/aipoch-web' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/indexnow.py
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/cache/restore@v5
+        id: snapshot
+        with:
+          path: .next/indexnow.json
+          key: indexnow-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: indexnow-v1-
+
+      - name: Submit new and updated URLs
+        id: sync
+        run: |
+          echo "before=${{ hashFiles('.next/indexnow.json') }}" >> "$GITHUB_OUTPUT"
+          python3 scripts/indexnow.py
+
+      # Keep accepted batches even if a later batch failed. Skip unchanged snapshots.
+      - uses: actions/cache/save@v5
+        if: ${{ !cancelled() && steps.sync.outputs.before != hashFiles('.next/indexnow.json') }}
+        with:
+          path: .next/indexnow.json
+          key: ${{ steps.snapshot.outputs.cache-primary-key }}
