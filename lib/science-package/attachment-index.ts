@@ -6,7 +6,7 @@ const FOLDER_FEATURE = 'attachment-folders-v1'
 const CAPACITY_FEATURE = 'attachment-capacity-v1'
 const CONNECTOR_ZIP_FEATURE = 'attachment-connector-zip-v1'
 export const DIRECTORY_FEATURE = 'attachment-introduction-directory-v1'
-const HTML_FEATURE = 'attachment-introduction-html-v1'
+export const HTML_FEATURE = 'attachment-introduction-html-v1'
 export const ATTACHMENT_SUBFEATURES = [
   HTML_FEATURE,
   DIRECTORY_FEATURE,

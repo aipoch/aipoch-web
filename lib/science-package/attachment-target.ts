@@ -49,7 +49,7 @@ export async function loadAttachmentTarget(
       index,
       file,
       read: noteReader(source.base, source.features),
-      download: (signal) => downloadVerifiedAttachmentBlob(source.base, file, signal)
+      download: (signal) => downloadVerifiedAttachmentBlob(source, file, signal)
     }
   const attachments = archive?.attachments
   if (!attachments) throw new Error('This case has no attachments.')

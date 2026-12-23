@@ -135,9 +135,7 @@ test('discovers a current extracted package and reads its index and flat payload
     expect(parsed).toEqual(index)
     if (!parsed) throw new Error('Expected a visible attachment index')
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(await previewAttachmentText(source.base, parsed.files[1], signal)).toBe(
-      payload.toString()
-    )
+    expect(await previewAttachmentText(source, parsed.files[1], signal)).toBe(payload.toString())
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
       `${base}manifest.json`,
       'https://example.test/case/attachment/attachment.json',
@@ -835,12 +833,9 @@ test('bounds directory downloads and rejects missing assets without falling back
       .mockResolvedValueOnce(new Response('ok'))
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
     const read = () =>
-      readNoteResource(
-        'https://example.org/attachment/',
-        'assets/logo.png',
-        controller.signal,
-        true
-      )
+      readNoteResource('https://example.org/attachment/', 'assets/logo.png', controller.signal, [
+        'attachment-introduction-directory-v1'
+      ])
     expect(await (await read()).text()).toBe('ok')
     await expect(read()).rejects.toThrow(/404/)
     controller.abort()

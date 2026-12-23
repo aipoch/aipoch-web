@@ -259,7 +259,7 @@ function DetailAttachmentPanel({
       }
       const blob =
         'source' in currentListing
-          ? await previewAttachmentBlob(currentListing.source.base, currentFile, signal, refresh)
+          ? await previewAttachmentBlob(currentListing.source, currentFile, signal, refresh)
           : currentListing.files[currentFile.id]
       signal.throwIfAborted()
       if (preview.kind === 'image') {
@@ -470,7 +470,7 @@ function DetailAttachmentPanel({
     else if (panel.status === 'download-only' && !isHtmlIntroduction(currentFile, listing.index))
       downloadSource =
         'source' in listing
-          ? attachmentUrl(listing.source.base, currentFile)
+          ? attachmentUrl(listing.source, currentFile)
           : listing.files[currentFile.id]
   }
 
@@ -561,7 +561,7 @@ function DetailAttachmentPanel({
                 label={`Download ${panel.file.name}`}
                 read={async (signal) =>
                   'source' in listing
-                    ? downloadVerifiedAttachmentBlob(listing.source.base, panel.file, signal)
+                    ? downloadVerifiedAttachmentBlob(listing.source, panel.file, signal)
                     : listing.files[panel.file.id]
                 }
               >

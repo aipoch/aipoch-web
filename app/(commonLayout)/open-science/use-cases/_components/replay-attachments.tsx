@@ -63,7 +63,7 @@ const canPreview = (file: AttachmentFile, index?: AttachmentIndex) => {
 
 function AttachmentList({
   slug,
-  source,
+  source: initialSource,
   initialIndex,
   onRemoved
 }: {
@@ -79,16 +79,16 @@ function AttachmentList({
   const previewRequest = useRef<AbortController | null>(null)
   useEffect(() => () => previewRequest.current?.abort(), [])
 
-  const [features, setFeatures] = useState('base' in source ? source.features : undefined)
+  const [source, setSource] = useState(initialSource)
   const readNoteImage = useMemo(
-    () => ('base' in source ? noteReader(source.base, features) : noteReader(source.files)),
-    [source, features]
+    () => ('base' in source ? noteReader(source.base, source.features) : noteReader(source.files)),
+    [source]
   )
 
   const download = (file: AttachmentFile) => {
     if ('base' in source) {
       const link = document.createElement('a')
-      link.href = attachmentUrl(source.base, file)
+      link.href = attachmentUrl(source, file)
       link.download = file.name
       link.click()
     } else downloadFileBlob(source.files[file.id], file.name)
@@ -108,10 +108,10 @@ function AttachmentList({
     ) =>
       isHtmlIntroduction(file, index)
         ? readHtmlIntroduction(
-            await previewAttachmentBlob(source.base, file, controller.signal, refresh),
+            await previewAttachmentBlob(source, file, controller.signal, refresh),
             controller.signal
           )
-        : previewAttachmentText(source.base, file, controller.signal, refresh)
+        : previewAttachmentText(source, file, controller.signal, refresh)
     try {
       let text: string
       if ('base' in source) {
@@ -125,7 +125,7 @@ function AttachmentList({
             onRemoved?.()
             return
           }
-          setFeatures(updated.source.features)
+          setSource(updated.source)
           setIndex(updated.index)
           const replacement = updated.index.files.find(({ id }) => id === file.id)
           if (!replacement) throw error
@@ -183,7 +183,7 @@ function AttachmentList({
             className={control}
             read={async (signal) =>
               'base' in source
-                ? downloadVerifiedAttachmentBlob(source.base, file, signal)
+                ? downloadVerifiedAttachmentBlob(source, file, signal)
                 : source.files[file.id]
             }
           >
@@ -192,7 +192,7 @@ function AttachmentList({
         ) : 'base' in source ? (
           <a
             className={control}
-            href={attachmentUrl(source.base, file)}
+            href={attachmentUrl(source, file)}
             download={file.name}
             aria-label={`Download ${file.name}`}
           >

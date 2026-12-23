@@ -1079,7 +1079,11 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         )
         await route.fulfill({ response, json: index })
       })
-      await context.route(`${base}introduction.html`, (route) =>
+      const entryRequests: string[] = []
+      context.on('request', (request) => {
+        if (request.url().endsWith('/introduction.html')) entryRequests.push(request.url())
+      })
+      await context.route(`${base}introduction/introduction.html`, (route) =>
         route.fulfill({
           body: html,
           contentType: 'text/html',
@@ -1112,6 +1116,7 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         const frame = preview.frameLocator('[title="HTML introduction document"]')
         const heading = frame.getByRole('heading', { name: 'HTML field notes' })
         await expect(heading).toBeVisible()
+        expect([...new Set(entryRequests)]).toEqual([`${base}introduction/introduction.html`])
         let documentFrame = page.mainFrame()
         for (const candidate of page.frames()) {
           if ((await candidate.getByRole('heading', { name: 'HTML field notes' }).count()) > 0) {

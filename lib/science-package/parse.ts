@@ -267,12 +267,17 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     const visibleFiles = new Set(visible?.files)
     for (const file of index.files) {
       const path = `attachment/${file.name}`
-      const entry =
-        objects.get(path) ?? (file === note ? objects.get(prefix + selected) : undefined)
-      if (!entry || entry.blob.size !== file.size || entry.checksum !== file.sha256)
-        throw new Error(`Attachment verification failed: ${path}`)
-      inventoried.add(path)
-      if (visibleFiles.has(file)) files[file.id] = entry.blob
+      const root = objects.get(path)
+      // The nested entry was verified above. A legacy root copy must also match.
+      const nested = file === note ? files[prefix + selected] : undefined
+      if (root) {
+        if (root.blob.size !== file.size || root.checksum !== file.sha256)
+          throw new Error(`Attachment verification failed: ${path}`)
+        inventoried.add(path)
+      }
+      const blob = nested ?? root?.blob
+      if (!blob) throw new Error(`Attachment verification failed: ${path}`)
+      if (visibleFiles.has(file)) files[file.id] = blob
     }
     if (visible) attachments = { index: visible, files }
   } else if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature))) {
