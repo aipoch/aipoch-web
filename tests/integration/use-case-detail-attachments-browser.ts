@@ -1023,13 +1023,11 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       await context.route(`${caseBase}extracted/manifest.json`, async (route) => {
         const response = await route.fetch()
         const manifest = await response.json()
-        manifest.requiredFeatures.push('attachment-resources-v1', 'attachment-introduction-html-v1')
-        const cases = await (await fetch(`${api}/use-case-manifest/manifest.json`)).json()
-        manifest.introductionDirectory = {
-          packageSha256: cases.find((item: { name: string }) => item.name === 'rainfall').case
-            .sha256,
-          entrySha256: Bun.CryptoHasher.hash('sha256', html, 'hex')
-        }
+        manifest.requiredFeatures.push(
+          'attachment-resources-v1',
+          'attachment-introduction-html-v1',
+          'attachment-introduction-directory-v1'
+        )
         await route.fulfill({ response, json: manifest })
       })
       const budgetRequests: string[] = []

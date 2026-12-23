@@ -79,13 +79,10 @@ function AttachmentList({
   const previewRequest = useRef<AbortController | null>(null)
   useEffect(() => () => previewRequest.current?.abort(), [])
 
-  const [directory, setDirectory] = useState('base' in source ? source.directory : undefined)
+  const [features, setFeatures] = useState('base' in source ? source.features : undefined)
   const readNoteImage = useMemo(
-    () =>
-      'base' in source
-        ? noteReader(source.base, directory?.packageSha256)
-        : noteReader(source.files),
-    [source, directory]
+    () => ('base' in source ? noteReader(source.base, features) : noteReader(source.files)),
+    [source, features]
   )
 
   const download = (file: AttachmentFile) => {
@@ -128,7 +125,7 @@ function AttachmentList({
             onRemoved?.()
             return
           }
-          setDirectory(updated.source.directory)
+          setFeatures(updated.source.features)
           setIndex(updated.index)
           const replacement = updated.index.files.find(({ id }) => id === file.id)
           if (!replacement) throw error
@@ -325,15 +322,15 @@ function AttachmentList({
 
 function ExtractedAttachments({ slug, source }: { slug: string; source: ExtractedSource }) {
   const [state, setState] = useState<Preflight | null>()
-  const { extractedBaseUrl, identity, packageSha256 } = source
+  const { extractedBaseUrl, identity } = source
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    void preflightAttachments(extractedBaseUrl, signal, identity, packageSha256).then((result) => {
+    void preflightAttachments(extractedBaseUrl, signal, identity).then((result) => {
       if (!signal.aborted) setState(result)
     })
     return () => controller.abort()
-  }, [extractedBaseUrl, identity, packageSha256])
+  }, [extractedBaseUrl, identity])
   return (
     <div
       className="contents"
@@ -358,7 +355,6 @@ export function ReplayAttachments({ slug, source }: { slug: string; source: Atta
     <ExtractedAttachments
       key={JSON.stringify([
         source.extractedBaseUrl,
-        source.packageSha256,
         source.identity.projectId,
         source.identity.sessionId
       ])}

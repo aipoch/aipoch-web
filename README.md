@@ -192,6 +192,12 @@ readers prompt for an update. Hidden legacy HTML and an empty selection need
 no marker. For unmarked preview exports, keep the original and re-export from
 the source session with the updated client before republishing the case.
 
+A directory introduction also requires `attachment-introduction-directory-v1`,
+including when the directory contains only the entry mirror. Flat packages omit
+this marker. Resolve declared assets under `attachment/introduction/<relative path>`
+in the verified archive and on the CDN. A republish replaces this prefix in place,
+so assets can be briefly unavailable during upload.
+
 The index allows 1,000 ordinary files including the introduction, 50 resource
 files and 50 resource references. Packages with 51–1,000 ordinary files must
 declare `attachment-capacity-v1`. Smaller packages must omit it. The archive

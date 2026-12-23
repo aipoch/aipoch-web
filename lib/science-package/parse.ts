@@ -18,6 +18,7 @@ import {
   ATTACHMENT_SUBFEATURES,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
+  DIRECTORY_FEATURE,
   introductionName,
   isAttachmentIdentity,
   parseAttachmentIndex,
@@ -242,10 +243,11 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     const note = index.files.find((file) => file.name === selected)
     const prefix = 'attachment/introduction/'
     const assets: { path: string; size: number }[] = []
-    const conflict = index.files.some((file) => file.name.toLowerCase() === 'introduction')
+    let hasDirectory = false
     for (const [name, entry] of objects) {
       if (!name.startsWith(prefix)) continue
-      if (!note || conflict) throw new Error('Invalid introduction directory.')
+      hasDirectory = true
+      if (!note) throw new Error('Invalid introduction directory.')
       const path = name.slice(prefix.length)
       if (path === selected) {
         if (entry.blob.size !== note.size || entry.checksum !== note.sha256)
@@ -253,10 +255,12 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
         if (path === 'introduction.html') await readHtmlIntroduction(entry.blob, signal)
       } else {
         assets.push({ path, size: entry.blob.size })
-        files[name] = entry.blob
       }
+      files[name] = entry.blob
       inventoried.add(name)
     }
+    if (features.includes(DIRECTORY_FEATURE) !== hasDirectory)
+      throw new Error('Invalid introduction directory declaration.')
     if (!validIntroductionAssets(assets, index.introductionFormat ?? 'md'))
       throw new Error('Invalid introduction directory members.')
     const visible = visibleAttachmentIndex(index)

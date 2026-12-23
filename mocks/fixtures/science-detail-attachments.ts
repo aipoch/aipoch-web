@@ -129,7 +129,7 @@ async function readDetailCase(source: (typeof sources)[number]) {
   ])
   // The HTML browser journey supplies a replacement discovery document and note.
   if (name === 'rainfall') {
-    const prefix = `attachment/introduction/${sample.sha256}/styles/`
+    const prefix = 'attachment/introduction/styles/'
     assets.set(`${prefix}main.css`, {
       bytes: Buffer.from('@font-face{font-family:regression;src:url("./font.woff2")}'),
       type: 'application/octet-stream',

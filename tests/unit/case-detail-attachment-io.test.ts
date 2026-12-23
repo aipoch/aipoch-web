@@ -8,6 +8,7 @@ import {
   checkAttachmentDiscovery,
   discoverAttachments,
   downloadAttachmentArchive,
+  noteReader,
   preflightAttachments,
   previewAttachmentBlob,
   previewAttachmentText,
@@ -385,21 +386,32 @@ test('aborting archive metadata parsing cancels the pending JSON stream', async 
   }
 })
 
-test('rejects a directory from a stale discovery even when the entry hash did not change', async () => {
+test('only a directory declaration enables relative CDN resources', async () => {
   const doc = await manifest().json()
-  const directory = { packageSha256: 'a'.repeat(64), entrySha256: file.sha256 }
-  const fetch = spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-    Response.json({ ...doc, introductionDirectory: directory })
-  )
+  const fetch = spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(manifest())
+    .mockResolvedValueOnce(
+      Response.json({
+        ...doc,
+        requiredFeatures: ['attachment', 'attachment-introduction-directory-v1']
+      })
+    )
+    .mockResolvedValueOnce(new Response('image'))
+  const signal = new AbortController().signal
   try {
-    await expect(
-      checkAttachmentDiscovery(
-        extractedBaseUrl,
-        new AbortController().signal,
-        false,
-        'b'.repeat(64)
-      )
-    ).rejects.toBeInstanceOf(AttachmentMismatch)
+    for (const enabled of [false, true]) {
+      const result = await discoverAttachments(extractedBaseUrl, signal)
+      if (!result) throw new Error('Missing attachment source')
+      const read = noteReader(result.base, result.features)
+      expect(read.hasDirectory).toBe(enabled)
+      if (enabled) expect(await (await read('assets/logo.png', signal)).text()).toBe('image')
+      else
+        await expect(read('assets/logo.png', signal)).rejects.toThrow(
+          'Missing introduction directory'
+        )
+    }
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(String(fetch.mock.calls[2][0])).toBe(`${source.base}introduction/assets/logo.png`)
   } finally {
     fetch.mockRestore()
   }

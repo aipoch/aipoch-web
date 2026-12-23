@@ -217,7 +217,7 @@ function DetailAttachmentPanel({
         throw new Error('Missing package attachments.')
       }
     return 'source' in listing
-      ? noteReader(listing.source.base, listing.source.directory?.packageSha256)
+      ? noteReader(listing.source.base, listing.source.features)
       : noteReader(listing.files)
   }, [listing])
 
@@ -225,13 +225,11 @@ function DetailAttachmentPanel({
     if (!extractedBaseUrl) return
     const controller = new AbortController()
     const { signal } = controller
-    void preflightAttachments(extractedBaseUrl, signal, undefined, packageInfo.sha256).then(
-      (result) => {
-        if (!signal.aborted) setDiscovery(result)
-      }
-    )
+    void preflightAttachments(extractedBaseUrl, signal).then((result) => {
+      if (!signal.aborted) setDiscovery(result)
+    })
     return () => controller.abort()
-  }, [extractedBaseUrl, packageInfo.sha256])
+  }, [extractedBaseUrl])
 
   useEffect(() => () => request.current?.abort(), [])
 
@@ -364,7 +362,7 @@ function DetailAttachmentPanel({
     try {
       const { source: previous, index: initial } = discovery
       const source = refresh
-        ? await discoverAttachments(previous.extractedBaseUrl, signal, true, packageInfo.sha256)
+        ? await discoverAttachments(previous.extractedBaseUrl, signal, true)
         : previous
       signal.throwIfAborted()
       if (!source) return hideEmptyListing()

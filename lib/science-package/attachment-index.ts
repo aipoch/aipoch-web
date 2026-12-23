@@ -5,9 +5,11 @@ const RESOURCE_FEATURE = 'attachment-resources-v1'
 const FOLDER_FEATURE = 'attachment-folders-v1'
 const CAPACITY_FEATURE = 'attachment-capacity-v1'
 const CONNECTOR_ZIP_FEATURE = 'attachment-connector-zip-v1'
+export const DIRECTORY_FEATURE = 'attachment-introduction-directory-v1'
 const HTML_FEATURE = 'attachment-introduction-html-v1'
 export const ATTACHMENT_SUBFEATURES = [
   HTML_FEATURE,
+  DIRECTORY_FEATURE,
   RESOURCE_FEATURE,
   FOLDER_FEATURE,
   CAPACITY_FEATURE,
@@ -74,7 +76,7 @@ export interface AttachmentIndex extends AttachmentIdentity {
 }
 
 export type ReplayAttachments =
-  | { extractedBaseUrl: string; identity: AttachmentIdentity; packageSha256: string }
+  | { extractedBaseUrl: string; identity: AttachmentIdentity }
   | { index: AttachmentIndex; files: Record<string, Blob> }
 
 const keyFor = (name: string) => name.normalize('NFC').toLowerCase()
@@ -248,6 +250,12 @@ export const parseAttachmentIndex = (value: unknown, features: readonly string[]
     index.files.some((file) => isHtmlIntroduction(file, index)) !== features.includes(HTML_FEATURE)
   )
     throw new Error('Invalid HTML introduction declaration.')
+  if (
+    features.includes(DIRECTORY_FEATURE) &&
+    (!index.files.some((file) => file.name === introductionName(index)) ||
+      index.files.some((file) => file.name.toLowerCase() === 'introduction'))
+  )
+    throw new Error('Invalid introduction directory declaration.')
   if (hasConnectorArchive !== features.includes(CONNECTOR_ZIP_FEATURE))
     throw new Error('Invalid attachment Connector archive declaration.')
   if (hasFolders !== features.includes(FOLDER_FEATURE))

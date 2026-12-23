@@ -28,6 +28,7 @@ const attachmentFeatures = [
   'attachment-folders-v1',
   'attachment-capacity-v1'
 ]
+const directoryFeature = 'attachment-introduction-directory-v1'
 const htmlFeature = 'attachment-introduction-html-v1'
 const addedAt = '2026-12-07T12:00:00Z'
 const payload = Buffer.from('Supplemental contents')
@@ -723,7 +724,7 @@ test('reads v1 entries and directory paths without manufacturing attachment IDs'
     [...sample.files].filter(([path]) => !path.startsWith('attachment/'))
   )
   const manifest = JSON.parse(files['manifest.json'].toString())
-  manifest.requiredFeatures = ['attachment', htmlFeature]
+  manifest.requiredFeatures = ['attachment', htmlFeature, directoryFeature]
   const note = {
     id: 'att_note',
     name: 'introduction.html',
@@ -760,13 +761,11 @@ test('reads v1 entries and directory paths without manufacturing attachment IDs'
     payload.toString()
   )
   const base = 'https://example.org/attachment/'
-  const version = 'a'.repeat(64)
-  expect(directoryUrl(base, icon, version)).toBe(
-    `${base}introduction/${version}/assets/%E5%9B%BE%E6%A0%87%20%231.png`
-  )
+  expect(directoryUrl(base, icon)).toBe(`${base}introduction/assets/%E5%9B%BE%E6%A0%87%20%231.png`)
   expect(Object.keys(attachments.files).sort()).toEqual([
     'att_note',
-    `attachment/introduction/${icon}`
+    `attachment/introduction/${icon}`,
+    'attachment/introduction/introduction.html'
   ])
   const invalid = Buffer.from([255])
   files['attachment/introduction/introduction.html'] = invalid
@@ -794,7 +793,35 @@ test('reads v1 entries and directory paths without manufacturing attachment IDs'
     'assets//logo.png',
     'assets/e\u0301.png'
   ])
-    expect(() => directoryUrl(base, path, version)).toThrow()
+    expect(() => directoryUrl(base, path)).toThrow()
+  for (const extension of ['md', 'html'] as const) {
+    const name = `introduction.${extension}`
+    const required = extension === 'md' ? ['attachment'] : ['attachment', htmlFeature]
+    const noteIndex = {
+      ...index,
+      introductionFormat: extension,
+      files: [{ ...note, name, originalName: name }]
+    }
+    const fixture = (directory: boolean, declared: boolean) => {
+      const entries = Object.fromEntries(
+        Object.entries(files).filter(([path]) => !path.startsWith('attachment/'))
+      )
+      entries['manifest.json'] = Buffer.from(
+        JSON.stringify({
+          ...manifest,
+          requiredFeatures: declared ? [...required, directoryFeature] : required
+        })
+      )
+      entries['attachment/attachment.json'] = Buffer.from(JSON.stringify(noteIndex))
+      entries[directory ? `attachment/introduction/${name}` : `attachment/${name}`] = payload
+      return readVerifiedPackage(new Blob([packScience(entries) as BlobPart]))
+    }
+    for (const directory of [true, false]) {
+      const result = await fixture(directory, directory)
+      expect(result.attachments?.index).toEqual(noteIndex)
+      await expect(fixture(directory, !directory)).rejects.toThrow('directory declaration')
+    }
+  }
   files['attachment/introduction/ASSETS/different.png'] = payload
   await expect(read()).rejects.toThrow()
 })
@@ -812,7 +839,7 @@ test('bounds directory downloads and rejects missing assets without falling back
         'https://example.org/attachment/',
         'assets/logo.png',
         controller.signal,
-        'a'.repeat(64)
+        true
       )
     expect(await (await read()).text()).toBe('ok')
     await expect(read()).rejects.toThrow(/404/)
@@ -820,7 +847,7 @@ test('bounds directory downloads and rejects missing assets without falling back
     await expect(read()).rejects.toThrow()
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(String(fetch.mock.calls[0][0])).toBe(
-      `https://example.org/attachment/introduction/${'a'.repeat(64)}/assets/logo.png`
+      `https://example.org/attachment/introduction/assets/logo.png`
     )
   } finally {
     fetch.mockRestore()
