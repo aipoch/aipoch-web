@@ -33,6 +33,26 @@ bun run start
 Playwright starts an isolated development server on port 3212 and covers desktop
 and mobile Chromium. Production `start` uses port 3000 by default (`PORT` overrides it).
 
+## IndexNow
+
+Next.js serves [the public ownership proof](public/indexnow.txt) at
+[`/indexnow.txt`](https://aipoch.com/indexnow.txt) with each web release.
+Use only a dedicated IndexNow verification key here. To rotate it, replace
+the file with the new key as plain UTF-8 text and redeploy the website.
+
+[IndexNow](.github/workflows/indexnow.yml) checks the [live sitemap](https://aipoch.com/sitemap.xml)
+at 17 minutes past each hour on the main repository's default branch. The first run
+or a cache miss records a baseline. Later runs submit new URLs and pages with
+a newer `lastmod`. Unchanged runs skip both key retrieval and cache writes. A missing URL
+may reflect an upstream outage, so omissions never trigger deletion requests.
+HTTP 200 and 202 count as accepted. A 202 means key validation is pending.
+Failed batches remain eligible for retry on the next run.
+
+Successful checks only write logs. Errors fail the job. For failure-only
+email or web notifications, select [Only notify for failed workflows](https://docs.github.com/en/subscriptions-and-notifications/how-tos/managing-github-actions-notifications)
+in GitHub Actions notification settings. The job and its tests use Python 3.11+
+with the standard library. Test locally with `bun test tests/unit/indexnow.test.ts`.
+
 ## Mock development
 
 Run the application with MSW 2.x and local sample data:

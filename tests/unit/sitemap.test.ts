@@ -7,8 +7,15 @@ const siteDomain = 'https://aipoch.com'
 const wikiSitemapUrlPrefix = 'http://openscience-wiki/'
 const wikiSitemapUrl = 'http://openscience-wiki/sitemap'
 
+const threeBody = {
+  slug: 'three-body-observatory',
+  title: 'Three-Body Observatory',
+  labManifestUrl: 'https://assets.example/three-body-observatory/lab.json'
+}
+let published = false
 mock.module('@/service/open-science-use-cases.server', () => ({
   fetchUseCaseSitemapEntries: async () => [
+    ...(published ? [threeBody] : []),
     {
       slug: 'interactive-lab',
       title: 'Interactive Lab',
@@ -144,6 +151,35 @@ describe('sitemap', () => {
       )
     }
   })
+  test('dates the gallery, Three-Body and changed recommendations only after publication', async () => {
+    const { default: sitemap } = await import('../../app/sitemap')
+    const root = `${siteDomain}/open-science/use-cases`
+    const before = await sitemap()
+    expect(before.some(({ url }) => url.startsWith(`${root}/three-body-observatory`))).toBe(false)
+    try {
+      published = true
+      const routes = await sitemap()
+      const changed = routes.filter(
+        (route) =>
+          route.url.startsWith(root) &&
+          route.lastModified?.valueOf() === new Date('2026-12-22').valueOf()
+      )
+      expect(changed.map((route) => route.url.slice(root.length)).sort()).toEqual([
+        '',
+        '/99-pure-does-molecular-handedness-matter',
+        '/diet-diversity-does-the-gut-microbiome-differ',
+        '/nvda-all-at-once-or-four-weeks',
+        '/three-body-observatory',
+        '/three-body-observatory/replay'
+      ])
+      for (const route of before.filter(({ url }) => url.startsWith(root))) {
+        if (!changed.some(({ url }) => url === route.url)) expect(routes).toContainEqual(route)
+      }
+    } finally {
+      published = false
+    }
+  })
+
   test('merges Wiki entries under the canonical non-www origin', async () => {
     const { default: sitemap } = await import('../../app/sitemap')
 
