@@ -26,7 +26,7 @@ export async function attachmentHtmlParts(
   try {
     return await prepareIntroduction<ImagePart>(html, {
       signal,
-      readAsset: readImage,
+      readAsset: readImage.hasDirectory === false ? undefined : readImage,
       onCount,
       maxNodes: MAX_NOTE_NODES,
       maxDepth: MAX_NOTE_DEPTH,

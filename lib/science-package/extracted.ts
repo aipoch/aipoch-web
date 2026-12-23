@@ -99,7 +99,11 @@ export const prepareReplayPackage = async (
         const result = parseExtractedSession(session, slug, base.href, runDocument)
         const identity = { projectId: session.projectId, sessionId: session.id }
         if (isAttachmentIdentity(identity))
-          result.session.attachments = { extractedBaseUrl: base.href, identity }
+          result.session.attachments = {
+            extractedBaseUrl: base.href,
+            identity,
+            packageSha256: info.sha256
+          }
         const { sanitize } = buildSanitizer(session, runDocument)
         // Reviews cannot alter the finalized body. Each attempt waits for the entire records
         // document, including findings/dispositions/version associations arriving after reviews.

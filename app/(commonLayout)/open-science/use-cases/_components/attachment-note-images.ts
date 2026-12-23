@@ -5,7 +5,10 @@ import { prepareIntroductionImage } from '@/lib/science-package/introduction-run
 import { MAX_NOTE_IMAGE_BYTES, MAX_NOTE_IMAGES } from './attachment-note-limits'
 import { attachmentRasterMimeType } from './attachment-raster'
 
-export type ReadNoteImage = (file: AttachmentFile | string, signal: AbortSignal) => Promise<Blob>
+export type ReadNoteImage = ((
+  file: AttachmentFile | string,
+  signal: AbortSignal
+) => Promise<Blob>) & { hasDirectory?: boolean }
 type ImageRequest = { blob: Promise<Blob>; controller: AbortController; url?: Promise<string> }
 
 export function noteImageMimeType(file: AttachmentFile) {

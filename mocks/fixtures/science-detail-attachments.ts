@@ -127,6 +127,20 @@ async function readDetailCase(source: (typeof sources)[number]) {
     [filename, { bytes: sample.bytes, type: 'application/octet-stream', downloadName: filename }],
     [cover.filename, cover]
   ])
+  // The HTML browser journey supplies a replacement discovery document and note.
+  if (name === 'rainfall') {
+    const prefix = `attachment/introduction/${sample.sha256}/styles/`
+    assets.set(`${prefix}main.css`, {
+      bytes: Buffer.from('@font-face{font-family:regression;src:url("./font.woff2")}'),
+      type: 'application/octet-stream',
+      downloadName: 'main.css'
+    })
+    assets.set(`${prefix}font.woff2`, {
+      bytes: Buffer.from('font'),
+      type: 'application/octet-stream',
+      downloadName: 'font.woff2'
+    })
+  }
   if ('introduction' in source) {
     const filename = 'introduction.md'
     const bytes = Buffer.from(source.introduction)

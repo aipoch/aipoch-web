@@ -8,13 +8,14 @@ import {
   type AttachmentIndex,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
+  introductionName,
   isAttachmentIdentity,
   isAttachmentName,
   parseAttachmentIndex,
   visibleAttachmentIndex
 } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
-import { validIntroductionAssets } from './introduction-assets'
+import { validIntroductionAsset } from './introduction-assets'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
 
@@ -46,7 +47,8 @@ const readJson = async (response: Response, limit: number) => {
 export async function checkAttachmentDiscovery(
   extractedBaseUrl: string,
   signal: AbortSignal,
-  refresh = false
+  refresh = false,
+  expectedPackageSha256?: string
 ) {
   await waitForBrowserMock()
   const response = await fetchReplayResponse(
@@ -60,6 +62,7 @@ export async function checkAttachmentDiscovery(
   const manifest = (await readJson(response, 8 * 1024 ** 2)) as {
     format?: string
     schemaVersion?: number
+    introductionDirectory?: { packageSha256?: unknown; entrySha256?: unknown }
     requiredFeatures?: unknown
     source?: unknown
   } | null
@@ -77,7 +80,20 @@ export async function checkAttachmentDiscovery(
   if (!isAttachmentIdentity(manifest.source))
     throw new Error('Invalid extracted package source identity.')
   const { projectId, sessionId } = manifest.source
+  const directory = manifest.introductionDirectory
+  const digest = (value: unknown): value is string =>
+    typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
+  let version: { packageSha256: string; entrySha256: string } | undefined
+  if (directory !== undefined) {
+    if (!digest(directory?.packageSha256) || !digest(directory?.entrySha256))
+      throw new Error('Invalid introduction directory version.')
+    if (expectedPackageSha256 && directory.packageSha256 !== expectedPackageSha256.toLowerCase())
+      throw new AttachmentMismatch()
+    version = { packageSha256: directory.packageSha256, entrySha256: directory.entrySha256 }
+  }
   return {
+    ...(version && { directory: version }),
+    ...(expectedPackageSha256 && { expectedPackageSha256 }),
     extractedBaseUrl,
     base: new URL('../attachment/', extractedBaseUrl).href,
     features,
@@ -88,9 +104,15 @@ export async function checkAttachmentDiscovery(
 export async function discoverAttachments(
   extractedBaseUrl: string,
   signal: AbortSignal,
-  refresh = false
+  refresh = false,
+  expectedPackageSha256?: string
 ) {
-  const result = await checkAttachmentDiscovery(extractedBaseUrl, signal, refresh)
+  const result = await checkAttachmentDiscovery(
+    extractedBaseUrl,
+    signal,
+    refresh,
+    expectedPackageSha256
+  )
   return result === 'missing' ? null : result
 }
 
@@ -101,17 +123,21 @@ export function attachmentUrl(base: string, file: string | AttachmentFile) {
   return new URL(encodeURIComponent(name), base).href
 }
 
-export function directoryUrl(base: string, path: string) {
-  if (!validIntroductionAssets([{ path, size: 1 }], 'html'))
+export function directoryUrl(base: string, path: string, version: string) {
+  if (!validIntroductionAsset(path) || !/^[a-f0-9]{64}$/.test(version))
     throw new Error('Invalid introduction path.')
-  return new URL(`introduction/${path.split('/').map(encodeURIComponent).join('/')}`, base).href
+  return new URL(
+    `introduction/${version}/${path.split('/').map(encodeURIComponent).join('/')}`,
+    base
+  ).href
 }
 
 // CDN and verified archive previews use the same path boundary. Only indexed files use IDs.
 export async function readNoteResource(
   source: string | Record<string, Blob>,
   file: AttachmentFile | string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  version?: string
 ) {
   signal.throwIfAborted()
   if (typeof file !== 'string') {
@@ -120,16 +146,17 @@ export async function readNoteResource(
     if (!blob) throw new Error('The verified package is missing this image.')
     return blob
   }
-  if (!validIntroductionAssets([{ path: file, size: 1 }], 'html'))
-    throw new Error('Invalid introduction path.')
   if (typeof source !== 'string') {
+    if (!validIntroductionAsset(file)) throw new Error('Invalid introduction path.')
     const blob = source[`attachment/introduction/${file}`]
     if (!blob || !blob.size || blob.size > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
       throw new Error(`Unavailable introduction resource: ${file}`)
     return blob
   }
+  if (!version) throw new Error('Missing introduction directory.')
+  const url = directoryUrl(source, file, version)
   await waitForBrowserMock()
-  const response = await fetchReplayResponse(directoryUrl(source, file), signal)
+  const response = await fetchReplayResponse(url, signal)
   if (!response.ok || !response.body)
     throw new Error(`Introduction resource HTTP ${response.status}: ${file}`)
   let length = 0
@@ -149,6 +176,17 @@ export async function readNoteResource(
   return blob
 }
 
+export function noteReader(source: string | Record<string, Blob>, version?: string) {
+  const read = (file: AttachmentFile | string, signal: AbortSignal) =>
+    readNoteResource(source, file, signal, version)
+  return Object.assign(read, {
+    hasDirectory:
+      typeof source === 'string'
+        ? !!version
+        : Object.keys(source).some((key) => key.startsWith('attachment/introduction/'))
+  })
+}
+
 type AttachmentSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
 
 export async function loadAttachmentIndex(
@@ -164,6 +202,12 @@ export async function loadAttachmentIndex(
   )
   const index = parseAttachmentIndex(await readJson(response, 128 * 1024 ** 2), source.features)
   assertSameAttachmentSession(index, source.identity)
+  if (
+    source.directory &&
+    index.files.find((f) => f.name === introductionName(index))?.sha256 !==
+      source.directory.entrySha256
+  )
+    throw new AttachmentMismatch()
   return visibleAttachmentIndex(index)
 }
 
@@ -171,11 +215,12 @@ export async function loadAttachmentIndex(
 export async function preflightAttachments(
   extractedBaseUrl: string,
   signal: AbortSignal,
-  expected?: AttachmentIdentity
+  expected?: AttachmentIdentity,
+  expectedPackageSha256?: string
 ) {
   let stage = 'manifest'
   try {
-    const source = await discoverAttachments(extractedBaseUrl, signal)
+    const source = await discoverAttachments(extractedBaseUrl, signal, false, expectedPackageSha256)
     if (!source) return null
     assertSameAttachmentSession(source.identity, expected)
     stage = 'index'
@@ -201,7 +246,12 @@ export async function refreshAttachmentIndex(
   previous: AttachmentIndex | undefined,
   signal: AbortSignal
 ) {
-  const latest = await discoverAttachments(source.extractedBaseUrl, signal, true)
+  const latest = await discoverAttachments(
+    source.extractedBaseUrl,
+    signal,
+    true,
+    source.expectedPackageSha256
+  )
   if (!latest) return null
   assertSameAttachmentSession(latest.identity, source.identity)
   assertSameAttachmentSession(latest.identity, previous)
@@ -246,18 +296,11 @@ export async function downloadVerifiedAttachmentBlob(
   refresh = false
 ) {
   await waitForBrowserMock()
-  let response = await fetchReplayResponse(
+  const response = await fetchReplayResponse(
     attachmentUrl(base, file),
     signal,
     refresh ? 'reload' : undefined
   )
-  if (response.status === 404 && /^(introduction[.]html|introduction[.]md)$/.test(file.name)) {
-    response = await fetchReplayResponse(
-      new URL(`introduction/${file.name}`, base),
-      signal,
-      refresh ? 'reload' : undefined
-    )
-  }
   if (!response.ok || !response.body)
     throw new Error(`Attachment download HTTP ${response.status}.`)
   const hash = new Sha256()
@@ -286,10 +329,10 @@ export async function downloadVerifiedAttachmentBlob(
   return blob
 }
 
-export async function readHtmlIntroduction(blob: Blob, signal: AbortSignal) {
+export async function readHtmlIntroduction(blob: Blob, signal?: AbortSignal) {
   if (blob.size > MAX_HTML_INTRODUCTION_BYTES) throw new Error(HTML_INTRODUCTION_DOWNLOAD_NOTICE)
   const bytes = await blob.arrayBuffer()
-  signal.throwIfAborted()
+  signal?.throwIfAborted()
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 }
 

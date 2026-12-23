@@ -760,11 +760,27 @@ test('reads v1 entries and directory paths without manufacturing attachment IDs'
     payload.toString()
   )
   const base = 'https://example.org/attachment/'
-  expect(directoryUrl(base, icon)).toBe(`${base}introduction/assets/%E5%9B%BE%E6%A0%87%20%231.png`)
+  const version = 'a'.repeat(64)
+  expect(directoryUrl(base, icon, version)).toBe(
+    `${base}introduction/${version}/assets/%E5%9B%BE%E6%A0%87%20%231.png`
+  )
   expect(Object.keys(attachments.files).sort()).toEqual([
     'att_note',
     `attachment/introduction/${icon}`
   ])
+  const invalid = Buffer.from([255])
+  files['attachment/introduction/introduction.html'] = invalid
+  files['attachment/attachment.json'] = Buffer.from(
+    JSON.stringify({
+      ...index,
+      files: [
+        { ...note, size: 1, sha256: new Bun.CryptoHasher('sha256').update(invalid).digest('hex') }
+      ]
+    })
+  )
+  await expect(read()).rejects.toThrow()
+  files['attachment/introduction/introduction.html'] = payload
+  files['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
   files['attachment/introduction.html'] = Buffer.alloc(payload.length)
   await expect(read()).rejects.toThrow('verification failed')
   files['attachment/introduction.html'] = payload
@@ -778,7 +794,7 @@ test('reads v1 entries and directory paths without manufacturing attachment IDs'
     'assets//logo.png',
     'assets/e\u0301.png'
   ])
-    expect(() => directoryUrl(base, path)).toThrow()
+    expect(() => directoryUrl(base, path, version)).toThrow()
   files['attachment/introduction/ASSETS/different.png'] = payload
   await expect(read()).rejects.toThrow()
 })
@@ -792,14 +808,19 @@ test('bounds directory downloads and rejects missing assets without falling back
       .mockResolvedValueOnce(new Response('ok'))
       .mockResolvedValueOnce(new Response(null, { status: 404 }))
     const read = () =>
-      readNoteResource('https://example.org/attachment/', 'assets/logo.png', controller.signal)
+      readNoteResource(
+        'https://example.org/attachment/',
+        'assets/logo.png',
+        controller.signal,
+        'a'.repeat(64)
+      )
     expect(await (await read()).text()).toBe('ok')
     await expect(read()).rejects.toThrow(/404/)
     controller.abort()
     await expect(read()).rejects.toThrow()
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(String(fetch.mock.calls[0][0])).toBe(
-      'https://example.org/attachment/introduction/assets/logo.png'
+      `https://example.org/attachment/introduction/${'a'.repeat(64)}/assets/logo.png`
     )
   } finally {
     fetch.mockRestore()

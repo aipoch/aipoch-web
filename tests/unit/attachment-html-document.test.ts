@@ -5,6 +5,7 @@ import {
 } from '@/app/(commonLayout)/open-science/use-cases/_components/attachment-html-document'
 import {
   MAX_HTML_INTRODUCTION_BYTES,
+  noteReader,
   readHtmlIntroduction
 } from '@/lib/science-package/attachment-download'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
@@ -227,7 +228,7 @@ test('queues dynamic reads, delivers every reply and preserves inert legacy styl
   const { introductionRequests } = await import('@/lib/science-package/introduction-runtime')
   let active = 0,
     peak = 0
-  const replies: string[] = []
+  const replies = new Map<number, string>()
   const { promise, resolve } = Promise.withResolvers<void>()
   const request = introductionRequests('preview', signal, async (path) => {
     peak = Math.max(peak, ++active)
@@ -236,29 +237,21 @@ test('queues dynamic reads, delivers every reply and preserves inert legacy styl
     return new Blob([path])
   })
   const port = {
-    postMessage: ({ value }: { value: string }) => {
-      replies.push(value)
-      if (replies.length === 20) resolve()
+    postMessage: ({ serial, value }: { serial: number; value: string }) => {
+      replies.set(serial, value)
+      if (replies.size === 20) resolve()
     }
   } as MessagePort
   for (let serial = 1; serial <= 20; serial++)
     request(
-      { type: 'asset', serial, nonce: 'preview', path: 'data/result.json', image: false },
+      { type: 'asset', serial, nonce: 'preview', path: `data/${serial}.json`, image: false },
       port
     )
   await promise
   expect(peak).toBe(INTRODUCTION_ASSET_READ_CONCURRENCY)
-  expect(new Set(replies)).toEqual(new Set(['data/result.json']))
+  for (let i = 1; i <= 20; i++) expect(replies.get(i)).toBe(`data/${i}.json`)
   const content = '<style>@import "legacy.css";body{background:url(./logo.png)}</style><p>Notes</p>'
-  expect(
-    await attachmentHtmlParts(
-      content,
-      index,
-      'att_note',
-      async () => {
-        throw new Error('Unexpected read')
-      },
-      signal
-    )
-  ).toEqual([content])
+  expect(await attachmentHtmlParts(content, index, 'att_note', noteReader({}), signal)).toEqual([
+    content
+  ])
 })

@@ -6,9 +6,9 @@ import { Toolbar } from 'radix-ui'
 import {
   type KeyboardEvent,
   type ReactNode,
-  useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore
@@ -28,10 +28,10 @@ import {
   MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES,
   MAX_ATTACHMENT_PREVIEW_BYTES,
   MAX_HTML_INTRODUCTION_BYTES,
+  noteReader,
   preflightAttachments,
   previewAttachmentBlob,
   readHtmlIntroduction,
-  readNoteResource,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
 import {
@@ -211,27 +211,27 @@ function DetailAttachmentPanel({
   })
   const [panel, setPanel] = useState<Panel>()
   const file = panel && 'file' in panel ? panel.file : undefined
-  const readNoteImage = useCallback(
-    async (file: AttachmentFile | string, signal: AbortSignal) => {
-      if (!listing) throw new Error('Missing package attachments.')
-      return readNoteResource(
-        'source' in listing ? listing.source.base : listing.files,
-        file,
-        signal
-      )
-    },
-    [listing]
-  )
+  const readNoteImage = useMemo(() => {
+    if (!listing)
+      return async () => {
+        throw new Error('Missing package attachments.')
+      }
+    return 'source' in listing
+      ? noteReader(listing.source.base, listing.source.directory?.packageSha256)
+      : noteReader(listing.files)
+  }, [listing])
 
   useEffect(() => {
     if (!extractedBaseUrl) return
     const controller = new AbortController()
     const { signal } = controller
-    void preflightAttachments(extractedBaseUrl, signal).then((result) => {
-      if (!signal.aborted) setDiscovery(result)
-    })
+    void preflightAttachments(extractedBaseUrl, signal, undefined, packageInfo.sha256).then(
+      (result) => {
+        if (!signal.aborted) setDiscovery(result)
+      }
+    )
     return () => controller.abort()
-  }, [extractedBaseUrl])
+  }, [extractedBaseUrl, packageInfo.sha256])
 
   useEffect(() => () => request.current?.abort(), [])
 
@@ -364,7 +364,7 @@ function DetailAttachmentPanel({
     try {
       const { source: previous, index: initial } = discovery
       const source = refresh
-        ? await discoverAttachments(previous.extractedBaseUrl, signal, true)
+        ? await discoverAttachments(previous.extractedBaseUrl, signal, true, packageInfo.sha256)
         : previous
       signal.throwIfAborted()
       if (!source) return hideEmptyListing()

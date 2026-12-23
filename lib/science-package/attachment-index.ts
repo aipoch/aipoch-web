@@ -74,7 +74,7 @@ export interface AttachmentIndex extends AttachmentIdentity {
 }
 
 export type ReplayAttachments =
-  | { extractedBaseUrl: string; identity: AttachmentIdentity }
+  | { extractedBaseUrl: string; identity: AttachmentIdentity; packageSha256: string }
   | { index: AttachmentIndex; files: Record<string, Blob> }
 
 const keyFor = (name: string) => name.normalize('NFC').toLowerCase()

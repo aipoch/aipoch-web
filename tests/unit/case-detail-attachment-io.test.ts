@@ -384,3 +384,23 @@ test('aborting archive metadata parsing cancels the pending JSON stream', async 
     open.mockRestore()
   }
 })
+
+test('rejects a directory from a stale discovery even when the entry hash did not change', async () => {
+  const doc = await manifest().json()
+  const directory = { packageSha256: 'a'.repeat(64), entrySha256: file.sha256 }
+  const fetch = spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ ...doc, introductionDirectory: directory })
+  )
+  try {
+    await expect(
+      checkAttachmentDiscovery(
+        extractedBaseUrl,
+        new AbortController().signal,
+        false,
+        'b'.repeat(64)
+      )
+    ).rejects.toBeInstanceOf(AttachmentMismatch)
+  } finally {
+    fetch.mockRestore()
+  }
+})

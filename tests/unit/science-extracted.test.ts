@@ -52,6 +52,7 @@ test('loads review records without a manifest and leaves artifact bytes on the C
   expect(result.session.title).toBe('Extracted sample')
   expect(result.session.attachments).toEqual({
     extractedBaseUrl: base,
+    packageSha256: info.sha256,
     identity: { projectId: 'mock-project', sessionId: 'mock-session' }
   })
   const report = result.session.assets['files/coverage_report.md']

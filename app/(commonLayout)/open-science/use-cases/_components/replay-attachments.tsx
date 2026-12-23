@@ -2,7 +2,7 @@
 
 import { ChevronDown, Paperclip } from 'lucide-react'
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   AttachmentMismatch,
   attachmentUrl,
@@ -10,11 +10,11 @@ import {
   HTML_INTRODUCTION_DOWNLOAD_NOTICE,
   MAX_ATTACHMENT_PREVIEW_BYTES,
   MAX_HTML_INTRODUCTION_BYTES,
+  noteReader,
   preflightAttachments,
   previewAttachmentBlob,
   previewAttachmentText,
   readHtmlIntroduction,
-  readNoteResource,
   refreshAttachmentIndex
 } from '@/lib/science-package/attachment-download'
 import {
@@ -79,11 +79,13 @@ function AttachmentList({
   const previewRequest = useRef<AbortController | null>(null)
   useEffect(() => () => previewRequest.current?.abort(), [])
 
-  const readNoteImage = useCallback(
-    async (file: AttachmentFile | string, signal: AbortSignal) => {
-      return readNoteResource('base' in source ? source.base : source.files, file, signal)
-    },
-    [source]
+  const [directory, setDirectory] = useState('base' in source ? source.directory : undefined)
+  const readNoteImage = useMemo(
+    () =>
+      'base' in source
+        ? noteReader(source.base, directory?.packageSha256)
+        : noteReader(source.files),
+    [source, directory]
   )
 
   const download = (file: AttachmentFile) => {
@@ -126,6 +128,7 @@ function AttachmentList({
             onRemoved?.()
             return
           }
+          setDirectory(updated.source.directory)
           setIndex(updated.index)
           const replacement = updated.index.files.find(({ id }) => id === file.id)
           if (!replacement) throw error
@@ -322,15 +325,15 @@ function AttachmentList({
 
 function ExtractedAttachments({ slug, source }: { slug: string; source: ExtractedSource }) {
   const [state, setState] = useState<Preflight | null>()
-  const { extractedBaseUrl, identity } = source
+  const { extractedBaseUrl, identity, packageSha256 } = source
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    void preflightAttachments(extractedBaseUrl, signal, identity).then((result) => {
+    void preflightAttachments(extractedBaseUrl, signal, identity, packageSha256).then((result) => {
       if (!signal.aborted) setState(result)
     })
     return () => controller.abort()
-  }, [extractedBaseUrl, identity])
+  }, [extractedBaseUrl, identity, packageSha256])
   return (
     <div
       className="contents"
@@ -355,6 +358,7 @@ export function ReplayAttachments({ slug, source }: { slug: string; source: Atta
     <ExtractedAttachments
       key={JSON.stringify([
         source.extractedBaseUrl,
+        source.packageSha256,
         source.identity.projectId,
         source.identity.sessionId
       ])}

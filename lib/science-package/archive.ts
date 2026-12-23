@@ -13,7 +13,8 @@ const ENTRY_PATH =
 // Bound untrusted decompression and JSON allocations while allowing the 650 MiB release.
 export const MAX_ARCHIVE_BYTES = 1024 ** 3
 export const MAX_INVENTORY = 10_000
-const MAX_MEMBERS = MAX_INVENTORY + MAX_ATTACHMENT_FILES + 7 // Native index and archive metadata
+const MAX_BASE_MEMBERS = MAX_INVENTORY + MAX_ATTACHMENT_FILES + 5
+const MAX_MEMBERS = MAX_BASE_MEMBERS + 2 // Introduction directory and mirrored entry
 const MAX_EXPANDED_BYTES = 2 * 1024 ** 3
 const MAX_JSON_BYTES = 128 * 1024 ** 2
 const JSON_ENTRIES = new Set(['manifest.json', 'session.json', 'records.json', ATTACHMENT_INDEX])
@@ -214,7 +215,7 @@ export async function readArchive(
       }
       if (
         names.size + directories.size >= MAX_MEMBERS ||
-        (!path.startsWith(introRoot) && ++baseMembers > MAX_INVENTORY + MAX_ATTACHMENT_FILES + 5)
+        (!path.startsWith(introRoot) && ++baseMembers > MAX_BASE_MEMBERS)
       )
         throw new Error('Too many files in package.')
       if (

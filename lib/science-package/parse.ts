@@ -11,6 +11,7 @@ import type {
   UseCaseSession
 } from '../use-case-types'
 import { type ArchiveEntry, MAX_INVENTORY, readArchive, readJson } from './archive'
+import { readHtmlIntroduction } from './attachment-download'
 import {
   ATTACHMENT_FEATURE,
   ATTACHMENT_INDEX,
@@ -241,14 +242,15 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     const note = index.files.find((file) => file.name === selected)
     const prefix = 'attachment/introduction/'
     const assets: { path: string; size: number }[] = []
+    const conflict = index.files.some((file) => file.name.toLowerCase() === 'introduction')
     for (const [name, entry] of objects) {
       if (!name.startsWith(prefix)) continue
-      if (!note || index.files.some((file) => file.name.toLowerCase() === 'introduction'))
-        throw new Error('Invalid introduction directory.')
+      if (!note || conflict) throw new Error('Invalid introduction directory.')
       const path = name.slice(prefix.length)
       if (path === selected) {
         if (entry.blob.size !== note.size || entry.checksum !== note.sha256)
           throw new Error(`Attachment verification failed: ${name}`)
+        if (path === 'introduction.html') await readHtmlIntroduction(entry.blob, signal)
       } else {
         assets.push({ path, size: entry.blob.size })
         files[name] = entry.blob
@@ -258,6 +260,7 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
     if (!validIntroductionAssets(assets, index.introductionFormat ?? 'md'))
       throw new Error('Invalid introduction directory members.')
     const visible = visibleAttachmentIndex(index)
+    const visibleFiles = new Set(visible?.files)
     for (const file of index.files) {
       const path = `attachment/${file.name}`
       const entry =
@@ -265,7 +268,7 @@ export const readVerifiedPackage = async (archive: Blob, signal?: AbortSignal) =
       if (!entry || entry.blob.size !== file.size || entry.checksum !== file.sha256)
         throw new Error(`Attachment verification failed: ${path}`)
       inventoried.add(path)
-      if (visible?.files.includes(file)) files[file.id] = entry.blob
+      if (visibleFiles.has(file)) files[file.id] = entry.blob
     }
     if (visible) attachments = { index: visible, files }
   } else if (ATTACHMENT_SUBFEATURES.some((feature) => features.includes(feature))) {

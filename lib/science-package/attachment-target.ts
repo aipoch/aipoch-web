@@ -4,7 +4,7 @@ import {
   downloadAttachmentArchive,
   downloadVerifiedAttachmentBlob,
   loadAttachmentIndex,
-  readNoteResource
+  noteReader
 } from './attachment-download'
 import {
   type AttachmentFile,
@@ -31,7 +31,7 @@ export async function loadAttachmentTarget(
   signal: AbortSignal
 ): Promise<AttachmentTarget> {
   const source = info.extractedBaseUrl
-    ? await checkAttachmentDiscovery(info.extractedBaseUrl, signal)
+    ? await checkAttachmentDiscovery(info.extractedBaseUrl, signal, false, info.sha256)
     : 'missing'
   if (!source) throw new Error('This case no longer has attachments.')
   const archive = source === 'missing' ? await downloadAttachmentArchive(info, signal) : undefined
@@ -48,7 +48,7 @@ export async function loadAttachmentTarget(
     return {
       index,
       file,
-      read: (target, signal) => readNoteResource(source.base, target, signal),
+      read: noteReader(source.base, source.directory?.packageSha256),
       download: (signal) => downloadVerifiedAttachmentBlob(source.base, file, signal)
     }
   const attachments = archive?.attachments
@@ -56,7 +56,7 @@ export async function loadAttachmentTarget(
   return {
     index,
     file,
-    read: (target, signal) => readNoteResource(attachments.files, target, signal),
+    read: noteReader(attachments.files),
     download: async (signal) => {
       signal.throwIfAborted()
       return attachments.files[file.id]

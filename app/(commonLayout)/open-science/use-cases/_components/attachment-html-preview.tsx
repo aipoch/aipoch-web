@@ -24,7 +24,7 @@ type PreviewProps = {
 const INTRODUCTION_PREVIEW_TIMEOUT_MS = 30_000
 const INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS = 5 * 60_000
 
-export function introductionPreviewTimeoutMs(assetCount: number): number {
+function introductionPreviewTimeoutMs(assetCount: number): number {
   const batches = Math.ceil(assetCount / INTRODUCTION_ASSET_READ_CONCURRENCY)
   return Math.min(
     INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS,
@@ -93,9 +93,11 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
       if (state === 'init') {
         if (message?.nonce !== nonce || !supportsIntroduction(message)) return fail()
         state = 'loading'
+        budget(0)
         void attachmentHtmlParts(text, index, file.id, readImage, signal, budget)
           .then((parts) => {
             if (signal.aborted) return
+            budget(0)
             channel.port1.postMessage({ parts, nonce })
           })
           .catch(fail)
