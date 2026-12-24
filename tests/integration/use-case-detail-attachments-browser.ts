@@ -1011,6 +1011,13 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
       </script></main></body></html>`
       const remoteRequests: string[] = []
       let plotRequests = 0
+      let textRequests = 0
+      await context.route(`${base}introduction/data/reading.txt`, (route) =>
+        route.fulfill({
+          body: String(++textRequests),
+          headers: { 'Access-Control-Allow-Origin': '*' }
+        })
+      )
       let svgRequests = 0
       await context.route(`${base}figure.png`, async (route) => {
         plotRequests++
@@ -1127,6 +1134,19 @@ export async function verifyHtmlAttachmentNote(web: string, api: string) {
         expect(await documentFrame.getByRole('heading', { name: 'HTML field notes' }).count()).toBe(
           1
         )
+        const expected = textRequests + 1
+        const values = await documentFrame.evaluate(() => {
+          const { introduction } = window as unknown as {
+            introduction: { getAssetText: (path: string) => Promise<string> }
+          }
+          return Promise.all(
+            Array.from({ length: 17 }, (_, i) =>
+              introduction.getAssetText(i % 2 ? './data/reading.txt' : 'data/reading.txt')
+            )
+          )
+        })
+        expect(values).toEqual(Array(17).fill(String(expected)))
+        expect(textRequests).toBe(expected)
         const cssRules = await documentFrame.evaluate(() =>
           Array.from(document.styleSheets).flatMap((sheet) => {
             try {

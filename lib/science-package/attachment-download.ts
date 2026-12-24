@@ -121,7 +121,8 @@ export async function readNoteResource(
   source: string | Record<string, Blob>,
   file: AttachmentFile | string,
   signal: AbortSignal,
-  features: readonly string[] = []
+  features: readonly string[] = [],
+  reserve?: (bytes: number) => void
 ) {
   signal.throwIfAborted()
   if (typeof file !== 'string') {
@@ -151,6 +152,7 @@ export async function readNoteResource(
         length += chunk.byteLength
         if (length > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
           throw new Error('Introduction resource exceeds the browser limit.')
+        reserve?.(chunk.byteLength)
         controller.enqueue(chunk)
       }
     })
@@ -166,8 +168,11 @@ export function noteReader(source: string | Record<string, Blob>, features?: rea
     typeof source === 'string'
       ? features?.includes(DIRECTORY_FEATURE) === true
       : Object.keys(source).some((key) => key.startsWith('attachment/introduction/'))
-  const read = (file: AttachmentFile | string, signal: AbortSignal) =>
-    readNoteResource(source, file, signal, features)
+  const read = (
+    file: AttachmentFile | string,
+    signal: AbortSignal,
+    reserve?: (bytes: number) => void
+  ) => readNoteResource(source, file, signal, features, reserve)
   return Object.assign(read, { hasDirectory })
 }
 

@@ -863,3 +863,57 @@ test('accepts explicit PAX directories and validates their children', async () =
   const entries = await readArchive(new Blob([archive]))
   expect([...entries.keys()]).toEqual(['attachment/introduction/图片/logo.png'])
 })
+
+test('charges streamed chunks before EOF and releases partial reads on failure and abort', async () => {
+  const { noteReader } = await import('../../lib/science-package/attachment-download')
+  const { introductionPreviewReader } = await import(
+    '../../lib/science-package/introduction-assets'
+  )
+  const fetch = spyOn(globalThis, 'fetch')
+  const read = introductionPreviewReader(
+    noteReader('https://example.org/attachment/', ['attachment-introduction-directory-v1'])
+  )
+  const signal = new AbortController().signal
+  const chunk = new Uint8Array(16 * 1024 ** 2)
+  try {
+    for (let i = 0; i < 7; i++) {
+      fetch.mockResolvedValueOnce(new Response(chunk))
+      await read(`img/${i}.png`, signal)
+    }
+    const abort = new AbortController()
+    const started = Promise.withResolvers<void>()
+    fetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new Uint8Array(1))
+          },
+          pull() {
+            started.resolve()
+          }
+        })
+      )
+    )
+    const pending = read('data/cancel.txt', abort.signal)
+    await started.promise
+    abort.abort()
+    await expect(pending).rejects.toThrow()
+    fetch.mockResolvedValueOnce(new Response('x'))
+    await read('data/one.txt', signal)
+    fetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(chunk)
+          }
+        })
+      )
+    )
+    await expect(read('img/large.png', signal)).rejects.toThrow(/budget/)
+    fetch.mockResolvedValueOnce(new Response(chunk.subarray(1)))
+    await read('img/last.png', signal)
+    await expect(read('data/extra.txt', signal)).rejects.toThrow(/budget/)
+  } finally {
+    fetch.mockRestore()
+  }
+})

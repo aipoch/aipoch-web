@@ -3,13 +3,18 @@ import {
   attachmentHtmlParts,
   HtmlIntroductionComplexityError
 } from '@/app/(commonLayout)/open-science/use-cases/_components/attachment-html-document'
+import { createNoteImages } from '@/app/(commonLayout)/open-science/use-cases/_components/attachment-note-images'
 import {
   MAX_HTML_INTRODUCTION_BYTES,
   noteReader,
   readHtmlIntroduction
 } from '@/lib/science-package/attachment-download'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
-import { INTRODUCTION_ASSET_READ_CONCURRENCY } from '@/lib/science-package/introduction-assets'
+import {
+  INTRODUCTION_ASSET_READ_CONCURRENCY,
+  introductionPreviewReader
+} from '@/lib/science-package/introduction-assets'
+import { introductionRequests } from '@/lib/science-package/introduction-runtime'
 
 const bitmap: AttachmentFile = {
   id: 'att_bitmap',
@@ -225,17 +230,20 @@ test('does not start more introduction reads after cancellation', async () => {
 })
 
 test('queues dynamic reads, delivers every reply and preserves inert legacy styles', async () => {
-  const { introductionRequests } = await import('@/lib/science-package/introduction-runtime')
   let active = 0,
     peak = 0
   const replies = new Map<number, string>()
   const { promise, resolve } = Promise.withResolvers<void>()
-  const request = introductionRequests('preview', signal, async (path) => {
-    peak = Math.max(peak, ++active)
-    await Bun.sleep(2)
-    active--
-    return new Blob([path])
-  })
+  const request = introductionRequests(
+    'preview',
+    signal,
+    introductionPreviewReader(async (path) => {
+      peak = Math.max(peak, ++active)
+      await Bun.sleep(2)
+      active--
+      return new Blob([path])
+    })
+  )
   const port = {
     postMessage: ({ serial, value }: { serial: number; value: string }) => {
       replies.set(serial, value)
@@ -254,4 +262,89 @@ test('queues dynamic reads, delivers every reply and preserves inert legacy styl
   expect(await attachmentHtmlParts(content, index, 'att_note', noteReader({}), signal)).toEqual([
     content
   ])
+})
+
+function directoryImages() {
+  const image = new Blob([new Uint8Array(16 * 1024 ** 2)])
+  const paths = Array.from({ length: 9 }, (_, i) => `img/${i}.png`)
+  const read = noteReader({
+    ...Object.fromEntries(paths.map((path) => [`attachment/introduction/${path}`, image])),
+    [bitmap.id]: new Blob(['x'])
+  })
+  return { paths, read }
+}
+
+test('caps directory assets per HTML preview and starts a fresh budget for each document', async () => {
+  const { paths, read } = directoryImages()
+  const render = (names: string[]) =>
+    attachmentHtmlParts(
+      names.map((path) => `<img src="${path}">`).join(''),
+      index,
+      'att_note',
+      read,
+      signal
+    )
+  await expect(render(paths)).rejects.toThrow(/budget/)
+  await render([...paths.slice(0, 8), paths[0]])
+})
+
+test('Markdown directory images share one budget, independent of business files and the next note', async () => {
+  const { paths, read } = directoryImages()
+  const images = createNoteImages(read)
+  try {
+    await Promise.all(paths.slice(0, 8).map(images.url))
+    await images.url(paths[0])
+    await expect(images.url(paths[8])).rejects.toThrow(/budget/)
+    expect((await images.blob(bitmap))?.size).toBe(1)
+    images.clear()
+    await images.url(paths[8])
+  } finally {
+    images.clear()
+  }
+})
+
+test('a failed dynamic decode releases its bytes before retrying in a full preview', async () => {
+  const image = new Blob([new Uint8Array(16 * 1024 ** 2)])
+  let invalid = true
+  const source = async (path: string | AttachmentFile) => {
+    if (path === 'img/7.png') return image.slice(1)
+    if (path !== 'data/a.txt') return image
+    const blob = new Blob([invalid ? Uint8Array.of(255) : 'a'])
+    invalid = false
+    return blob
+  }
+  const read = introductionPreviewReader(source)
+  const request = introductionRequests('preview', signal, read)
+  const text = (serial: number) =>
+    new Promise<string | undefined>((resolve) => {
+      request({ type: 'asset', serial, nonce: 'preview', path: 'data/a.txt', image: false }, {
+        postMessage: ({ value }: { value?: string }) => resolve(value)
+      } as MessagePort)
+    })
+  expect(await text(1)).toBeUndefined()
+  await attachmentHtmlParts(
+    Array.from({ length: 8 }, (_, i) => `<img src="img/${i}.png">`).join(''),
+    index,
+    'att_note',
+    source,
+    signal,
+    undefined,
+    read
+  )
+  expect(await text(2)).toBe('a')
+  expect(await text(3)).toBeUndefined()
+})
+
+test('a failed Markdown resource can be retried without clearing the note', async () => {
+  let attempts = 0
+  const images = createNoteImages(async () => {
+    if (!attempts++) throw new Error('interrupted')
+    return new Blob(['x'])
+  })
+  try {
+    await expect(images.url('img/a.png')).rejects.toThrow('interrupted')
+    await images.url('img/a.png')
+  } finally {
+    images.clear()
+  }
 })

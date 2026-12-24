@@ -1,4 +1,5 @@
 import type { AttachmentIndex } from '@/lib/science-package/attachment-index'
+import { introductionPreviewReader } from '@/lib/science-package/introduction-assets'
 import { prepareIntroduction } from '@/lib/science-package/introduction-runtime'
 import { createNoteImages, type ReadNoteImage } from './attachment-note-images'
 import { MAX_NOTE_DEPTH, MAX_NOTE_NODES } from './attachment-note-limits'
@@ -18,7 +19,8 @@ export async function attachmentHtmlParts(
   noteId: string,
   readImage: ReadNoteImage,
   signal: AbortSignal,
-  onCount?: (count: number) => void
+  onCount?: (count: number) => void,
+  readAsset = introductionPreviewReader(readImage)
 ) {
   const images = createNoteImages(readImage)
   const cache = new Map<string, Promise<ImagePart | undefined>>()
@@ -26,7 +28,7 @@ export async function attachmentHtmlParts(
   try {
     return await prepareIntroduction<ImagePart>(html, {
       signal,
-      readAsset: readImage.hasDirectory === false ? undefined : readImage,
+      readAsset: readImage.hasDirectory === false ? undefined : readAsset,
       onCount,
       maxNodes: MAX_NOTE_NODES,
       maxDepth: MAX_NOTE_DEPTH,

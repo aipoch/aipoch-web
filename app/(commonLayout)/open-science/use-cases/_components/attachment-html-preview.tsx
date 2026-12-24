@@ -2,7 +2,10 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
-import { INTRODUCTION_ASSET_READ_CONCURRENCY } from '@/lib/science-package/introduction-assets'
+import {
+  INTRODUCTION_ASSET_READ_CONCURRENCY,
+  introductionPreviewReader
+} from '@/lib/science-package/introduction-assets'
 import {
   INTRODUCTION_PROTOCOL,
   introductionOpens,
@@ -80,7 +83,8 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
     const nonce = crypto.randomUUID()
     const acceptOpen = introductionOpens(nonce)
     let state: 'init' | 'loading' | 'ready' = 'init'
-    const requestAsset = introductionRequests(nonce, signal, readImage)
+    const readAsset = introductionPreviewReader(readImage)
+    const requestAsset = introductionRequests(nonce, signal, readAsset)
     let timeout = window.setTimeout(() => fail(), introductionPreviewTimeoutMs(0))
     const budget = (count: number) => {
       window.clearTimeout(timeout)
@@ -94,7 +98,7 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
         if (message?.nonce !== nonce || !supportsIntroduction(message)) return fail()
         state = 'loading'
         budget(0)
-        void attachmentHtmlParts(text, index, file.id, readImage, signal, budget)
+        void attachmentHtmlParts(text, index, file.id, readImage, signal, budget, readAsset)
           .then((parts) => {
             if (signal.aborted) return
             budget(0)

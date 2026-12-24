@@ -117,23 +117,23 @@ describe('sitemap', () => {
     expect(routes.some((route) => /\/(open-lab|lab-media)$/.test(route.url))).toBe(false)
     // Track gallery and overview media changes independently from replay pages.
     for (const [path, date] of [
-      ['/open-science/use-cases/how-far-has-ai-drug-discovery-really-gotten', '2026-12-23'],
-      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter', '2026-12-23'],
-      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-12-23'],
+      ['/open-science/use-cases/how-far-has-ai-drug-discovery-really-gotten', '2026-12-24'],
+      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter', '2026-12-24'],
+      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-12-24'],
       ['/open-science/use-cases', '2026-12-10'],
       ['/open-science/use-cases/invariant-subspace-laboratory', '2026-12-10'],
-      ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-23'],
-      ['/open-science/use-cases/a-million-examples-is-that-a-proof', '2026-12-23'],
-      ['/open-science/use-cases/a-million-examples-is-that-a-proof/replay', '2026-12-23'],
+      ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-24'],
+      ['/open-science/use-cases/a-million-examples-is-that-a-proof', '2026-12-24'],
+      ['/open-science/use-cases/a-million-examples-is-that-a-proof/replay', '2026-12-24'],
       ['/open-science/use-cases/interactive-lab', '2026-12-10'],
-      ['/open-science/use-cases/interactive-lab/replay', '2026-12-23'],
-      ['/open-science/use-cases/diet-diversity-does-the-gut-microbiome-differ', '2026-12-23'],
-      ['/open-science/use-cases/nvda-all-at-once-or-four-weeks', '2026-12-23'],
+      ['/open-science/use-cases/interactive-lab/replay', '2026-12-24'],
+      ['/open-science/use-cases/diet-diversity-does-the-gut-microbiome-differ', '2026-12-24'],
+      ['/open-science/use-cases/nvda-all-at-once-or-four-weeks', '2026-12-24'],
       [
         '/open-science/use-cases/first-flight-vs-evening-flight-which-is-more-reliable',
-        '2026-12-23'
+        '2026-12-24'
       ],
-      ['/open-science/use-cases/can-a-simple-algorithm-beat-ai-at-wordle', '2026-12-23']
+      ['/open-science/use-cases/can-a-simple-algorithm-beat-ai-at-wordle', '2026-12-24']
     ]) {
       expect(routes.find((route) => route.url === `${siteDomain}${path}`)?.lastModified).toEqual(
         new Date(date)
@@ -147,7 +147,7 @@ describe('sitemap', () => {
       '/open-science/use-cases/can-a-simple-algorithm-beat-ai-at-wordle/replay'
     ]) {
       expect(routes.find((route) => route.url === `${siteDomain}${path}`)?.lastModified).toEqual(
-        new Date('2026-12-23')
+        new Date('2026-12-24')
       )
     }
   })
@@ -170,7 +170,7 @@ describe('sitemap', () => {
       ])
       expect(
         routes.find(({ url }) => url === `${root}/three-body-observatory/replay`)?.lastModified
-      ).toEqual(new Date('2026-12-23'))
+      ).toEqual(new Date('2026-12-24'))
       for (const route of before.filter(({ url }) => url.startsWith(root))) {
         if (!changed.some(({ url }) => url === route.url)) expect(routes).toContainEqual(route)
       }

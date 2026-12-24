@@ -1,13 +1,18 @@
 import { MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES } from '@/lib/science-package/attachment-download'
 import type { AttachmentFile } from '@/lib/science-package/attachment-index'
-import { introductionAssetMime, introductionQueue } from '@/lib/science-package/introduction-assets'
+import {
+  introductionAssetMime,
+  introductionPreviewReader,
+  introductionQueue
+} from '@/lib/science-package/introduction-assets'
 import { prepareIntroductionImage } from '@/lib/science-package/introduction-runtime'
 import { MAX_NOTE_IMAGE_BYTES, MAX_NOTE_IMAGES } from './attachment-note-limits'
 import { attachmentRasterMimeType } from './attachment-raster'
 
 export type ReadNoteImage = ((
   file: AttachmentFile | string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  reserve?: (bytes: number) => void
 ) => Promise<Blob>) & { hasDirectory?: boolean }
 type ImageRequest = { blob: Promise<Blob>; controller: AbortController; url?: Promise<string> }
 
@@ -18,6 +23,7 @@ export function noteImageMimeType(file: AttachmentFile) {
 export function createNoteImages(readImage: ReadNoteImage) {
   const enqueue = introductionQueue()
   const requests = new Map<string, ImageRequest>()
+  let readAsset = introductionPreviewReader(readImage)
   let bytes = 0
   let businessCount = 0
 
@@ -38,9 +44,19 @@ export function createNoteImages(readImage: ReadNoteImage) {
       controller,
       blob: Promise.resolve().then(async () => {
         signal.throwIfAborted()
+        if (asset) {
+          try {
+            return await enqueue(signal, () =>
+              readAsset.prepare(file, signal, (blob) =>
+                prepareIntroductionImage({ path: file, mimeType: mime, blob })
+              )
+            )
+          } catch (error) {
+            if (requests.get(key) === entry) requests.delete(key)
+            throw error
+          }
+        }
         const blob = await enqueue(signal, () => readImage(file, signal))
-        signal.throwIfAborted()
-        if (asset) return prepareIntroductionImage({ path: file, mimeType: mime, blob })
         return blob.slice(0, blob.size, mime)
       })
     }
@@ -72,6 +88,7 @@ export function createNoteImages(readImage: ReadNoteImage) {
         )
       }
       requests.clear()
+      readAsset = introductionPreviewReader(readImage)
       bytes = 0
       businessCount = 0
     }

@@ -23,7 +23,7 @@ import { fetchOpenScienceWikiSitemap } from '@/service/wiki-sitemap'
 const AGENT_SKILLS_LAST_MODIFIED = '2026-09-11'
 const OPEN_SCIENCE_DOWNLOAD_LAST_MODIFIED = '2026-11-25'
 const OPEN_SCIENCE_USE_CASES_LAST_MODIFIED = '2026-12-10'
-const OPEN_SCIENCE_CASE_DETAIL_LAST_MODIFIED = '2026-12-23'
+const OPEN_SCIENCE_CASE_DETAIL_LAST_MODIFIED = '2026-12-24'
 const UPDATED_LAB_ENTRIES = new Set([
   'invariant-subspace-laboratory',
   'black-hole-observatory',
@@ -39,7 +39,7 @@ const labPublicationDates = new Map([
   ['invariant-subspace-laboratory', '2026-12-03'],
   [THREE_BODY_SLUG, THREE_BODY_PUBLICATION_DATE]
 ])
-const OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED = '2026-12-23'
+const OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED = '2026-12-24'
 const AGENT_SKILLS_LIST_LAST_MODIFIED = '2026-09-23'
 
 // Disable cache, regenerate on every request
