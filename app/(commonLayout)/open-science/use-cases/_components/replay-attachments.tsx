@@ -2,7 +2,7 @@
 
 import { ChevronDown, Paperclip } from 'lucide-react'
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   AttachmentMismatch,
   attachmentUrl,
@@ -10,6 +10,7 @@ import {
   HTML_INTRODUCTION_DOWNLOAD_NOTICE,
   MAX_ATTACHMENT_PREVIEW_BYTES,
   MAX_HTML_INTRODUCTION_BYTES,
+  noteReader,
   preflightAttachments,
   previewAttachmentBlob,
   previewAttachmentText,
@@ -62,7 +63,7 @@ const canPreview = (file: AttachmentFile, index?: AttachmentIndex) => {
 
 function AttachmentList({
   slug,
-  source,
+  source: initialSource,
   initialIndex,
   onRemoved
 }: {
@@ -78,20 +79,16 @@ function AttachmentList({
   const previewRequest = useRef<AbortController | null>(null)
   useEffect(() => () => previewRequest.current?.abort(), [])
 
-  const readNoteImage = useCallback(
-    async (file: AttachmentFile, signal: AbortSignal) => {
-      if ('base' in source) return previewAttachmentBlob(source.base, file, signal)
-      const blob = source.files[file.id]
-      if (!blob) throw new Error('The verified package is missing this image.')
-      return blob
-    },
+  const [source, setSource] = useState(initialSource)
+  const readNoteImage = useMemo(
+    () => ('base' in source ? noteReader(source.base, source.features) : noteReader(source.files)),
     [source]
   )
 
   const download = (file: AttachmentFile) => {
     if ('base' in source) {
       const link = document.createElement('a')
-      link.href = attachmentUrl(source.base, file.name)
+      link.href = attachmentUrl(source, file)
       link.download = file.name
       link.click()
     } else downloadFileBlob(source.files[file.id], file.name)
@@ -111,10 +108,10 @@ function AttachmentList({
     ) =>
       isHtmlIntroduction(file, index)
         ? readHtmlIntroduction(
-            await previewAttachmentBlob(source.base, file, controller.signal, refresh),
+            await previewAttachmentBlob(source, file, controller.signal, refresh),
             controller.signal
           )
-        : previewAttachmentText(source.base, file, controller.signal, refresh)
+        : previewAttachmentText(source, file, controller.signal, refresh)
     try {
       let text: string
       if ('base' in source) {
@@ -128,6 +125,7 @@ function AttachmentList({
             onRemoved?.()
             return
           }
+          setSource(updated.source)
           setIndex(updated.index)
           const replacement = updated.index.files.find(({ id }) => id === file.id)
           if (!replacement) throw error
@@ -185,7 +183,7 @@ function AttachmentList({
             className={control}
             read={async (signal) =>
               'base' in source
-                ? downloadVerifiedAttachmentBlob(source.base, file, signal)
+                ? downloadVerifiedAttachmentBlob(source, file, signal)
                 : source.files[file.id]
             }
           >
@@ -194,7 +192,7 @@ function AttachmentList({
         ) : 'base' in source ? (
           <a
             className={control}
-            href={attachmentUrl(source.base, file.name)}
+            href={attachmentUrl(source, file)}
             download={file.name}
             aria-label={`Download ${file.name}`}
           >
@@ -303,6 +301,7 @@ function AttachmentList({
                 />
               ) : /\.(md|markdown)$/i.test(preview.file.name) ? (
                 <AttachmentNote
+                  fileId={preview.file.id}
                   index={index}
                   slug={slug}
                   text={preview.text}

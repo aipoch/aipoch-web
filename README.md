@@ -175,7 +175,7 @@ page and Replay check the file index before showing the attachment entry. The
 index at `<manifest directory>/<case name>/attachment/attachment.json` lists
 filenames, categories, resource references, sizes, and SHA-256 digests. The
 entry is hidden if there are no files or resource references after selecting
-the introduction format. The publisher stores each file alongside the index,
+the introduction format. Ordinary files sit alongside the index,
 and Web fetches files as users open or download them. HTML introductions support
 inline CSS, JavaScript, SVG, and Canvas in a sandbox on case detail and Replay.
 Keep the UTF-8 document within 8 MiB. Larger introductions remain available as
@@ -191,6 +191,12 @@ exactly when the index selects HTML and contains `introduction.html`. Older
 readers prompt for an update. Hidden legacy HTML and an empty selection need
 no marker. For unmarked preview exports, keep the original and re-export from
 the source session with the updated client before republishing the case.
+
+A directory introduction also requires `attachment-introduction-directory-v1`,
+even with no assets. Read the entry and its assets under `attachment/introduction/`
+in the archive and on the CDN. Flat packages omit this marker and keep the entry
+under `attachment/`. A republish replaces this prefix in place,
+so assets can be briefly unavailable during upload.
 
 The index allows 1,000 ordinary files including the introduction, 50 resource
 files and 50 resource references. Packages with 51–1,000 ordinary files must

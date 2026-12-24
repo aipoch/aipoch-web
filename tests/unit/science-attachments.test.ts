@@ -28,6 +28,7 @@ const attachmentFeatures = [
   'attachment-folders-v1',
   'attachment-capacity-v1'
 ]
+const directoryFeature = 'attachment-introduction-directory-v1'
 const htmlFeature = 'attachment-introduction-html-v1'
 const addedAt = '2026-12-07T12:00:00Z'
 const payload = Buffer.from('Supplemental contents')
@@ -134,9 +135,7 @@ test('discovers a current extracted package and reads its index and flat payload
     expect(parsed).toEqual(index)
     if (!parsed) throw new Error('Expected a visible attachment index')
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(await previewAttachmentText(source.base, parsed.files[1], signal)).toBe(
-      payload.toString()
-    )
+    expect(await previewAttachmentText(source, parsed.files[1], signal)).toBe(payload.toString())
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
       `${base}manifest.json`,
       'https://example.test/case/attachment/attachment.json',
@@ -712,6 +711,208 @@ test('omits a verified empty legacy HTML CDN index and retains genuine resource 
       ...referenced,
       files: []
     })
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('reads v1 entries and directory paths without manufacturing attachment IDs', async () => {
+  const sample = await scienceAttachmentSample(1)
+  const files = Object.fromEntries(
+    [...sample.files].filter(([path]) => !path.startsWith('attachment/'))
+  )
+  const manifest = JSON.parse(files['manifest.json'].toString())
+  manifest.requiredFeatures = ['attachment', htmlFeature, directoryFeature]
+  const note = {
+    id: 'att_note',
+    name: 'introduction.html',
+    originalName: 'introduction.html',
+    categoryId: null,
+    size: payload.length,
+    sha256,
+    mimeType: 'text/html',
+    addedAt: '2026-12-22T00:00:00Z'
+  }
+  const index = {
+    schemaVersion: 1 as const,
+    projectId: manifest.source.projectId,
+    sessionId: manifest.source.sessionId,
+    revision: 1,
+    categories: [],
+    files: [note],
+    introductionFormat: 'html' as const
+  }
+  files['manifest.json'] = Buffer.from(JSON.stringify(manifest))
+  files['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+  files['attachment/introduction/introduction.html'] = payload
+  const icon = 'assets/图标 #1.png'
+  files[`attachment/introduction/${icon}`] = payload
+  const read = () => readVerifiedPackage(new Blob([packScience(files) as BlobPart]))
+  const { attachments } = await read()
+  expect(attachments?.index).toEqual(index)
+  if (!attachments) throw new Error('Missing note')
+  const { directoryUrl, readNoteResource } = await import(
+    '../../lib/science-package/attachment-download'
+  )
+  const signal = new AbortController().signal
+  expect(await (await readNoteResource(attachments.files, icon, signal)).text()).toBe(
+    payload.toString()
+  )
+  const base = 'https://example.org/attachment/'
+  expect(directoryUrl(base, icon)).toBe(`${base}introduction/assets/%E5%9B%BE%E6%A0%87%20%231.png`)
+  expect(Object.keys(attachments.files).sort()).toEqual([
+    'att_note',
+    `attachment/introduction/${icon}`,
+    'attachment/introduction/introduction.html'
+  ])
+  const invalid = Buffer.from([255])
+  files['attachment/introduction/introduction.html'] = invalid
+  files['attachment/attachment.json'] = Buffer.from(
+    JSON.stringify({
+      ...index,
+      files: [
+        { ...note, size: 1, sha256: new Bun.CryptoHasher('sha256').update(invalid).digest('hex') }
+      ]
+    })
+  )
+  await expect(read()).rejects.toThrow()
+  files['attachment/introduction/introduction.html'] = payload
+  files['attachment/attachment.json'] = Buffer.from(JSON.stringify(index))
+  files['attachment/introduction.html'] = Buffer.alloc(payload.length)
+  await expect(read()).rejects.toThrow('verification failed')
+  files['attachment/introduction.html'] = payload
+  for (const path of [
+    'attachment/logo.png',
+    '../logo.png',
+    'a/.hidden.png',
+    '.resources/logo.png',
+    'assets/%252e%252e/a.png',
+    'assets/COM1.png',
+    'assets//logo.png',
+    'assets/e\u0301.png'
+  ])
+    expect(() => directoryUrl(base, path)).toThrow()
+  for (const extension of ['md', 'html'] as const) {
+    const name = `introduction.${extension}`
+    const required = extension === 'md' ? ['attachment'] : ['attachment', htmlFeature]
+    const noteIndex = {
+      ...index,
+      introductionFormat: extension,
+      files: [{ ...note, name, originalName: name }]
+    }
+    const fixture = (directory: boolean, declared: boolean) => {
+      const entries = Object.fromEntries(
+        Object.entries(files).filter(([path]) => !path.startsWith('attachment/'))
+      )
+      entries['manifest.json'] = Buffer.from(
+        JSON.stringify({
+          ...manifest,
+          requiredFeatures: declared ? [...required, directoryFeature] : required
+        })
+      )
+      entries['attachment/attachment.json'] = Buffer.from(JSON.stringify(noteIndex))
+      entries[directory ? `attachment/introduction/${name}` : `attachment/${name}`] = payload
+      return readVerifiedPackage(new Blob([packScience(entries) as BlobPart]))
+    }
+    for (const directory of [true, false]) {
+      const result = await fixture(directory, directory)
+      expect(result.attachments?.index).toEqual(noteIndex)
+      await expect(fixture(directory, !directory)).rejects.toThrow('directory declaration')
+    }
+  }
+  files['attachment/introduction/ASSETS/different.png'] = payload
+  await expect(read()).rejects.toThrow()
+})
+
+test('bounds directory downloads and rejects missing assets without falling back to business files', async () => {
+  const { readNoteResource } = await import('../../lib/science-package/attachment-download')
+  const fetch = spyOn(globalThis, 'fetch')
+  const controller = new AbortController()
+  try {
+    fetch
+      .mockResolvedValueOnce(new Response('ok'))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    const read = () =>
+      readNoteResource('https://example.org/attachment/', 'assets/logo.png', controller.signal, [
+        'attachment-introduction-directory-v1'
+      ])
+    expect(await (await read()).text()).toBe('ok')
+    await expect(read()).rejects.toThrow(/404/)
+    controller.abort()
+    await expect(read()).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(String(fetch.mock.calls[0][0])).toBe(
+      `https://example.org/attachment/introduction/assets/logo.png`
+    )
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+test('accepts explicit PAX directories and validates their children', async () => {
+  const blocks: Buffer[] = []
+  for (const path of ['attachment/introduction/图片/', 'attachment/introduction/图片/logo.png']) {
+    const directory = path.endsWith('/')
+    const size = directory ? 0 : 1
+    const header = Buffer.alloc(512)
+    new Header({ path, type: directory ? 'Directory' : 'File', size, mode: 0o644 }).encode(header)
+    blocks.push(new Pax({ path, size }).encode() ?? Buffer.alloc(0), header)
+    if (!directory) blocks.push(Buffer.alloc(512))
+  }
+  const archive = gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]))
+  const entries = await readArchive(new Blob([archive]))
+  expect([...entries.keys()]).toEqual(['attachment/introduction/图片/logo.png'])
+})
+
+test('charges streamed chunks before EOF and releases partial reads on failure and abort', async () => {
+  const { noteReader } = await import('../../lib/science-package/attachment-download')
+  const { introductionPreviewReader } = await import(
+    '../../lib/science-package/introduction-assets'
+  )
+  const fetch = spyOn(globalThis, 'fetch')
+  const read = introductionPreviewReader(
+    noteReader('https://example.org/attachment/', ['attachment-introduction-directory-v1'])
+  )
+  const signal = new AbortController().signal
+  const chunk = new Uint8Array(16 * 1024 ** 2)
+  try {
+    for (let i = 0; i < 7; i++) {
+      fetch.mockResolvedValueOnce(new Response(chunk))
+      await read(`img/${i}.png`, signal)
+    }
+    const abort = new AbortController()
+    const started = Promise.withResolvers<void>()
+    fetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(new Uint8Array(1))
+          },
+          pull() {
+            started.resolve()
+          }
+        })
+      )
+    )
+    const pending = read('data/cancel.txt', abort.signal)
+    await started.promise
+    abort.abort()
+    await expect(pending).rejects.toThrow()
+    fetch.mockResolvedValueOnce(new Response('x'))
+    await read('data/one.txt', signal)
+    fetch.mockResolvedValueOnce(
+      new Response(
+        new ReadableStream({
+          start(c) {
+            c.enqueue(chunk)
+          }
+        })
+      )
+    )
+    await expect(read('img/large.png', signal)).rejects.toThrow(/budget/)
+    fetch.mockResolvedValueOnce(new Response(chunk.subarray(1)))
+    await read('img/last.png', signal)
+    await expect(read('data/extra.txt', signal)).rejects.toThrow(/budget/)
   } finally {
     fetch.mockRestore()
   }

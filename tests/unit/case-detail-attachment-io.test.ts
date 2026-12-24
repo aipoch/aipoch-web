@@ -5,9 +5,11 @@ import { Header } from 'tar'
 import { readArchive, readJson } from '../../lib/science-package/archive'
 import {
   AttachmentMismatch,
+  attachmentUrl,
   checkAttachmentDiscovery,
   discoverAttachments,
   downloadAttachmentArchive,
+  noteReader,
   preflightAttachments,
   previewAttachmentBlob,
   previewAttachmentText,
@@ -152,7 +154,7 @@ test('distinguishes unavailable discovery from a confirmed legacy manifest', asy
 test('verifies fetched binary content and encodes the full attachment name', async () => {
   const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(imageBytes))
   const signal = new AbortController().signal
-  const read = () => previewAttachmentBlob(source.base, file, signal)
+  const read = () => previewAttachmentBlob(source, file, signal)
   try {
     expect(new Uint8Array(await (await read()).arrayBuffer())).toEqual(imageBytes)
     expect(String(fetch.mock.calls[0][0])).toBe(`${source.base}${encodeURIComponent(file.name)}`)
@@ -171,7 +173,7 @@ test('cancelling an attachment preview cancels its pending response body', async
   const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(response)
   const controller = new AbortController()
   try {
-    const preview = previewAttachmentBlob(source.base, file, controller.signal)
+    const preview = previewAttachmentBlob(source, file, controller.signal)
     const result = preview.catch((error: unknown) => error)
     await Bun.sleep(0)
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -204,7 +206,7 @@ test('an oversized attachment cancels its body and preserves the mismatch when b
   })
   try {
     await expect(
-      previewAttachmentBlob(source.base, file, new AbortController().signal)
+      previewAttachmentBlob(source, file, new AbortController().signal)
     ).rejects.toBeInstanceOf(AttachmentMismatch)
     expect(cancel).toHaveBeenCalledTimes(1)
   } finally {
@@ -220,7 +222,7 @@ test('attachment preview preserves cancellation and other response body failures
   const fetch = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(imageBytes))
   const consumeBlob = Response.prototype.blob
   const consume = spyOn(Response.prototype, 'blob')
-  const preview = () => previewAttachmentBlob(source.base, file, controller.signal)
+  const preview = () => previewAttachmentBlob(source, file, controller.signal)
   try {
     consume.mockImplementationOnce(async function (this: Response) {
       await consumeBlob.call(this)
@@ -251,11 +253,9 @@ test('an aborted text preview discards the result of pending text decoding', asy
     return 'decoded'
   })
   try {
-    await expect(previewAttachmentText(source.base, file, controller.signal)).rejects.toMatchObject(
-      {
-        name: 'AbortError'
-      }
-    )
+    await expect(previewAttachmentText(source, file, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError'
+    })
   } finally {
     text.mockRestore()
     fetch.mockRestore()
@@ -382,5 +382,47 @@ test('aborting archive metadata parsing cancels the pending JSON stream', async 
     expect(stream.locked).toBe(false)
   } finally {
     open.mockRestore()
+  }
+})
+
+test('uses the declared directory for the selected entry and leaves business URLs flat', () => {
+  for (const name of ['introduction.html', 'introduction.md']) {
+    const features = ['attachment-introduction-directory-v1']
+    if (name.endsWith('.html')) features.push('attachment-introduction-html-v1')
+    const directory = { ...source, features }
+    expect(attachmentUrl(directory, file)).toBe(source.base + encodeURIComponent(file.name))
+    expect(attachmentUrl(directory, { ...file, name })).toBe(`${source.base}introduction/${name}`)
+    expect(attachmentUrl(source, { ...file, name })).toBe(`${source.base}${name}`)
+  }
+})
+
+test('only a directory declaration enables relative CDN resources', async () => {
+  const doc = await manifest().json()
+  const fetch = spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(manifest())
+    .mockResolvedValueOnce(
+      Response.json({
+        ...doc,
+        requiredFeatures: ['attachment', 'attachment-introduction-directory-v1']
+      })
+    )
+    .mockResolvedValueOnce(new Response('image'))
+  const signal = new AbortController().signal
+  try {
+    for (const enabled of [false, true]) {
+      const result = await discoverAttachments(extractedBaseUrl, signal)
+      if (!result) throw new Error('Missing attachment source')
+      const read = noteReader(result.base, result.features)
+      expect(read.hasDirectory).toBe(enabled)
+      if (enabled) expect(await (await read('assets/logo.png', signal)).text()).toBe('image')
+      else
+        await expect(read('assets/logo.png', signal)).rejects.toThrow(
+          'Missing introduction directory'
+        )
+    }
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(String(fetch.mock.calls[2][0])).toBe(`${source.base}introduction/assets/logo.png`)
+  } finally {
+    fetch.mockRestore()
   }
 })

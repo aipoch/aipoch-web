@@ -2,6 +2,16 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
+import {
+  INTRODUCTION_ASSET_READ_CONCURRENCY,
+  introductionPreviewReader
+} from '@/lib/science-package/introduction-assets'
+import {
+  INTRODUCTION_PROTOCOL,
+  introductionOpens,
+  supportsIntroduction
+} from '@/lib/science-package/introduction-bootstrap'
+import { introductionRequests } from '@/lib/science-package/introduction-runtime'
 import { attachmentHtmlParts, HtmlIntroductionComplexityError } from './attachment-html-document'
 import type { ReadNoteImage } from './attachment-note-images'
 import { attachmentTabHref, resolveNoteTarget } from './attachment-note-target'
@@ -12,6 +22,17 @@ type PreviewProps = {
   slug: string
   index: AttachmentIndex
   readImage: ReadNoteImage
+}
+
+const INTRODUCTION_PREVIEW_TIMEOUT_MS = 30_000
+const INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS = 5 * 60_000
+
+function introductionPreviewTimeoutMs(assetCount: number): number {
+  const batches = Math.ceil(assetCount / INTRODUCTION_ASSET_READ_CONCURRENCY)
+  return Math.min(
+    INTRODUCTION_PREVIEW_TIMEOUT_MAX_MS,
+    INTRODUCTION_PREVIEW_TIMEOUT_MS + batches * 20_000
+  )
 }
 
 export function AttachmentHtmlPreview(props: PreviewProps) {
@@ -59,15 +80,43 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
       controller.abort()
       channel.port1.close()
     }
-    let timeout: number | undefined
+    const nonce = crypto.randomUUID()
+    const acceptOpen = introductionOpens(nonce)
+    let state: 'init' | 'loading' | 'ready' = 'init'
+    const readAsset = introductionPreviewReader(readImage)
+    const requestAsset = introductionRequests(nonce, signal, readAsset)
+    let timeout = window.setTimeout(() => fail(), introductionPreviewTimeoutMs(0))
+    const budget = (count: number) => {
+      window.clearTimeout(timeout)
+      timeout = window.setTimeout(() => fail(), introductionPreviewTimeoutMs(count))
+    }
     signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true })
-    channel.port1.onmessage = ({ data }) => {
+    channel.port1.onmessage = ({ data: message }) => {
       if (signal.aborted) return
-      if (data === 'ready') {
+      if (state !== 'init' && requestAsset(message, channel.port1)) return
+      if (state === 'init') {
+        if (message?.nonce !== nonce || !supportsIntroduction(message)) return fail()
+        state = 'loading'
+        budget(0)
+        void attachmentHtmlParts(text, index, file.id, readImage, signal, budget, readAsset)
+          .then((parts) => {
+            if (signal.aborted) return
+            budget(0)
+            channel.port1.postMessage({ parts, nonce })
+          })
+          .catch(fail)
+        return
+      }
+      if (state === 'loading') {
+        if (message?.introductionReady !== INTRODUCTION_PROTOCOL.version || message.nonce !== nonce)
+          return fail()
+        state = 'ready'
         window.clearTimeout(timeout)
         setStatus('ready')
         return
       }
+      const data = acceptOpen(message)
+      if (!data) return
       const target =
         typeof data?.href === 'string' ? resolveNoteTarget(data.href, index, file.id) : undefined
       const attachment =
@@ -83,15 +132,9 @@ function HtmlSandbox({ text, file, slug, index, readImage }: PreviewProps) {
 
     // The host transfers the port to its fixed boot document. There is no window-message handler
     // in the host for author scripts to call, and no token stored in the authored document.
-    frame.contentWindow.postMessage('open-science:introduction', '*', [channel.port2])
-    void attachmentHtmlParts(text, index, file.id, readImage, signal)
-      .then((parts) => {
-        if (signal.aborted) return
-        // Image requests already have an idle timeout. Give the frame its own time to start.
-        timeout = window.setTimeout(() => fail(), 30_000)
-        channel.port1.postMessage(parts)
-      })
-      .catch(fail)
+    frame.contentWindow.postMessage({ type: 'open-science:introduction', nonce }, '*', [
+      channel.port2
+    ])
   }
 
   return (

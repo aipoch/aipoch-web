@@ -4,7 +4,7 @@ import {
   downloadAttachmentArchive,
   downloadVerifiedAttachmentBlob,
   loadAttachmentIndex,
-  previewAttachmentBlob
+  noteReader
 } from './attachment-download'
 import {
   type AttachmentFile,
@@ -21,7 +21,7 @@ export interface AttachmentLocator extends AttachmentIdentity {
 export interface AttachmentTarget {
   index: AttachmentIndex
   file: AttachmentFile
-  read: (file: AttachmentFile, signal: AbortSignal) => Promise<Blob>
+  read: (file: AttachmentFile | string, signal: AbortSignal) => Promise<Blob>
   download: (signal: AbortSignal) => Promise<Blob>
 }
 
@@ -48,18 +48,15 @@ export async function loadAttachmentTarget(
     return {
       index,
       file,
-      read: (target, signal) => previewAttachmentBlob(source.base, target, signal),
-      download: (signal) => downloadVerifiedAttachmentBlob(source.base, file, signal)
+      read: noteReader(source.base, source.features),
+      download: (signal) => downloadVerifiedAttachmentBlob(source, file, signal)
     }
   const attachments = archive?.attachments
   if (!attachments) throw new Error('This case has no attachments.')
   return {
     index,
     file,
-    read: async (target, signal) => {
-      signal.throwIfAborted()
-      return attachments.files[target.id]
-    },
+    read: noteReader(attachments.files),
     download: async (signal) => {
       signal.throwIfAborted()
       return attachments.files[file.id]

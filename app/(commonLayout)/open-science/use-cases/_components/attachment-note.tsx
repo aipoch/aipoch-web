@@ -10,6 +10,7 @@ import {
   useState
 } from 'react'
 import type { AttachmentFile, AttachmentIndex } from '@/lib/science-package/attachment-index'
+import { introductionAssetPath } from '@/lib/science-package/introduction-runtime'
 import { type AnchorAppearance, AttachmentMarkdown } from './attachment-markdown'
 import { createNoteImages, noteImageMimeType, type ReadNoteImage } from './attachment-note-images'
 import { attachmentTabHref, resolveNoteTarget } from './attachment-note-target'
@@ -74,9 +75,9 @@ function VerifiedImage({
   label,
   requestImage
 }: {
-  file: AttachmentFile
+  file: AttachmentFile | string
   label: string
-  requestImage: (file: AttachmentFile) => Promise<string>
+  requestImage: (file: AttachmentFile | string) => Promise<string>
 }) {
   const [url, setUrl] = useState<string | null>()
   useEffect(() => {
@@ -101,11 +102,13 @@ function VerifiedImage({
 }
 
 export function AttachmentNote({
+  fileId,
   text,
   slug,
   index,
   readImage
 }: {
+  fileId?: string
   text: string
   slug: string
   index: AttachmentIndex
@@ -142,6 +145,10 @@ export function AttachmentNote({
   ) => {
     const target = resolveNoteTarget(src, index, noteId)
     const label = alt || 'Image'
+    const path = noteId && fileId === noteId && src && introductionAssetPath(src)
+    if (path) {
+      return <VerifiedImage key={path} file={path} label={label} requestImage={images.url} />
+    }
     if (target?.type === 'reference') return link(src, label, appearance)
     if (target?.type !== 'file')
       return link(undefined, <UnavailableImage label={label} />, appearance)

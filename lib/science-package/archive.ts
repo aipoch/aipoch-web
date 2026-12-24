@@ -1,6 +1,7 @@
 import type { UseCasePackage } from '../use-case-types'
 import { ATTACHMENT_INDEX, isAttachmentName, MAX_ATTACHMENT_FILES } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
+import { validIntroductionPath } from './introduction-assets'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
 
@@ -12,7 +13,8 @@ const ENTRY_PATH =
 // Bound untrusted decompression and JSON allocations while allowing the 650 MiB release.
 export const MAX_ARCHIVE_BYTES = 1024 ** 3
 export const MAX_INVENTORY = 10_000
-const MAX_MEMBERS = MAX_INVENTORY + MAX_ATTACHMENT_FILES + 5 // Native index and archive metadata
+const MAX_BASE_MEMBERS = MAX_INVENTORY + MAX_ATTACHMENT_FILES + 5
+const MAX_MEMBERS = MAX_BASE_MEMBERS + 2 // Introduction directory and mirrored entry
 const MAX_EXPANDED_BYTES = 2 * 1024 ** 3
 const MAX_JSON_BYTES = 128 * 1024 ** 2
 const JSON_ENTRIES = new Set(['manifest.json', 'session.json', 'records.json', ATTACHMENT_INDEX])
@@ -82,6 +84,11 @@ export async function downloadPackage(
 }
 
 // Desktop tar writers add a local PAX header for non-ASCII or long names.
+const introRoot = 'attachment/introduction/'
+const directoryMember = (path: string) =>
+  path.startsWith(introRoot) &&
+  (['introduction.html', 'introduction.md'].includes(path.slice(introRoot.length)) ||
+    validIntroductionPath(path.slice(introRoot.length)))
 const paxAttachment = (bytes: Uint8Array) => {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   const fields = new Map<string, string>()
@@ -108,7 +115,8 @@ const paxAttachment = (bytes: Uint8Array) => {
   const size = fields.get('size')
   if (
     !path?.startsWith('attachment/') ||
-    !isAttachmentName(path.slice('attachment/'.length)) ||
+    (!isAttachmentName(path.slice('attachment/'.length)) &&
+      !directoryMember(path.replace(/\/$/, ''))) ||
     (size !== undefined && !/^\d+$/.test(size))
   )
     throw new Error('Invalid PAX attachment path or size.')
@@ -165,6 +173,7 @@ export async function readArchive(
   const entries = new Map<string, ArchiveEntry>()
   const names = new Set<string>()
   const directories = new Set<string>()
+  let baseMembers = 0
   let pax: ReturnType<typeof paxAttachment> | undefined
   try {
     for (;;) {
@@ -204,16 +213,27 @@ export async function readArchive(
         await take((512 - (size % 512)) % 512)
         continue
       }
-      if (names.size + directories.size >= MAX_MEMBERS)
+      if (
+        names.size + directories.size >= MAX_MEMBERS ||
+        (!path.startsWith(introRoot) && ++baseMembers > MAX_BASE_MEMBERS)
+      )
         throw new Error('Too many files in package.')
-      if (!pax && type === 53 && size === 0 && /^(objects|attachment)\/?$/.test(path)) {
+      if (
+        (pax?.size === undefined || pax.size === 0) &&
+        type === 53 &&
+        size === 0 &&
+        (/^(objects|attachment|attachment\/introduction)\/?$/.test(path) ||
+          directoryMember(path.replace(/\/$/, '')))
+      ) {
         const directory = path.replace(/\/$/, '')
         if (directories.has(directory)) throw new Error('Duplicate archive directory.')
+        pax = undefined
         directories.add(directory)
         continue
       }
       const attachment =
         path === ATTACHMENT_INDEX ||
+        directoryMember(path) ||
         (path.startsWith('attachment/') && isAttachmentName(path.slice('attachment/'.length)))
       if (
         (!attachment && !ENTRY_PATH.test(path)) ||
@@ -254,6 +274,15 @@ export async function readArchive(
     }
     if (directories.has('attachment') && !entries.has(ATTACHMENT_INDEX))
       throw new Error('Missing package attachment index.')
+    const parents = new Set<string>()
+    for (const name of entries.keys()) {
+      if (!name.startsWith(introRoot)) continue
+      for (let pos = name.indexOf('/'); pos >= 0; pos = name.indexOf('/', pos + 1))
+        parents.add(name.slice(0, pos))
+    }
+    for (const name of directories)
+      if (name.startsWith('attachment/') && !parents.has(name))
+        throw new Error('Unverified introduction directory.')
     return entries
   } finally {
     signal?.removeEventListener('abort', cancel)

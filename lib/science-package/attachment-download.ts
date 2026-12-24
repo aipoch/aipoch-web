@@ -8,11 +8,16 @@ import {
   type AttachmentIndex,
   assertSameAttachmentSession,
   assertSupportedPackageFeatures,
+  DIRECTORY_FEATURE,
+  HTML_FEATURE,
   isAttachmentIdentity,
+  isAttachmentName,
+  PACKAGE_NOTE_FILENAME,
   parseAttachmentIndex,
   visibleAttachmentIndex
 } from './attachment-index'
 import { fetchReplayResponse } from './idle-response'
+import { validIntroductionAsset } from './introduction-assets'
 import { readJsonStream } from './json-stream'
 import { Sha256 } from './sha256'
 
@@ -92,8 +97,83 @@ export async function discoverAttachments(
   return result === 'missing' ? null : result
 }
 
-export function attachmentUrl(base: string, name: string) {
-  return new URL(encodeURIComponent(name), base).href
+type AttachmentLocation = { base: string; features: readonly string[] }
+
+export function attachmentUrl(
+  { base, features }: AttachmentLocation,
+  file: string | AttachmentFile
+) {
+  const name = typeof file === 'string' ? file : file.name
+  if (name !== 'attachment.json' && !isAttachmentName(name))
+    throw new Error('Invalid attachment path.')
+  const entry = features.includes(HTML_FEATURE) ? 'introduction.html' : PACKAGE_NOTE_FILENAME
+  const prefix = name === entry && features.includes(DIRECTORY_FEATURE) ? 'introduction/' : ''
+  return new URL(prefix + encodeURIComponent(name), base).href
+}
+
+export function directoryUrl(base: string, path: string) {
+  if (!validIntroductionAsset(path)) throw new Error('Invalid introduction path.')
+  return new URL(`introduction/${path.split('/').map(encodeURIComponent).join('/')}`, base).href
+}
+
+// CDN and verified archive previews use the same path boundary. Only indexed files use IDs.
+export async function readNoteResource(
+  source: string | Record<string, Blob>,
+  file: AttachmentFile | string,
+  signal: AbortSignal,
+  features: readonly string[] = [],
+  reserve?: (bytes: number) => void
+) {
+  signal.throwIfAborted()
+  if (typeof file !== 'string') {
+    if (typeof source === 'string')
+      return previewAttachmentBlob({ base: source, features }, file, signal)
+    const blob = source[file.id]
+    if (!blob) throw new Error('The verified package is missing this image.')
+    return blob
+  }
+  if (typeof source !== 'string') {
+    if (!validIntroductionAsset(file)) throw new Error('Invalid introduction path.')
+    const blob = source[`attachment/introduction/${file}`]
+    if (!blob || !blob.size || blob.size > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
+      throw new Error(`Unavailable introduction resource: ${file}`)
+    return blob
+  }
+  if (!features.includes(DIRECTORY_FEATURE)) throw new Error('Missing introduction directory.')
+  const url = directoryUrl(source, file)
+  await waitForBrowserMock()
+  const response = await fetchReplayResponse(url, signal)
+  if (!response.ok || !response.body)
+    throw new Error(`Introduction resource HTTP ${response.status}: ${file}`)
+  let length = 0
+  const stream = response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        length += chunk.byteLength
+        if (length > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
+          throw new Error('Introduction resource exceeds the browser limit.')
+        reserve?.(chunk.byteLength)
+        controller.enqueue(chunk)
+      }
+    })
+  )
+  const blob = await new Response(stream).blob()
+  signal.throwIfAborted()
+  if (!blob.size) throw new Error(`Empty introduction resource: ${file}`)
+  return blob
+}
+
+export function noteReader(source: string | Record<string, Blob>, features?: readonly string[]) {
+  const hasDirectory =
+    typeof source === 'string'
+      ? features?.includes(DIRECTORY_FEATURE) === true
+      : Object.keys(source).some((key) => key.startsWith('attachment/introduction/'))
+  const read = (
+    file: AttachmentFile | string,
+    signal: AbortSignal,
+    reserve?: (bytes: number) => void
+  ) => readNoteResource(source, file, signal, features, reserve)
+  return Object.assign(read, { hasDirectory })
 }
 
 type AttachmentSource = NonNullable<Awaited<ReturnType<typeof discoverAttachments>>>
@@ -105,7 +185,7 @@ export async function loadAttachmentIndex(
 ) {
   await waitForBrowserMock()
   const response = await fetchReplayResponse(
-    attachmentUrl(source.base, 'attachment.json'),
+    attachmentUrl(source, 'attachment.json'),
     signal,
     refresh ? 'reload' : 'no-cache'
   )
@@ -176,25 +256,25 @@ export async function downloadAttachmentArchive(info: UseCasePackage, signal: Ab
 }
 
 export async function previewAttachmentBlob(
-  base: string,
+  source: AttachmentLocation,
   file: AttachmentFile,
   signal: AbortSignal,
   refresh = false
 ) {
   if (file.size > MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES)
     throw new Error('Attachment is too large to preview.')
-  return downloadVerifiedAttachmentBlob(base, file, signal, refresh)
+  return downloadVerifiedAttachmentBlob(source, file, signal, refresh)
 }
 
 export async function downloadVerifiedAttachmentBlob(
-  base: string,
+  source: AttachmentLocation,
   file: AttachmentFile,
   signal: AbortSignal,
   refresh = false
 ) {
   await waitForBrowserMock()
   const response = await fetchReplayResponse(
-    attachmentUrl(base, file.name),
+    attachmentUrl(source, file),
     signal,
     refresh ? 'reload' : undefined
   )
@@ -226,22 +306,22 @@ export async function downloadVerifiedAttachmentBlob(
   return blob
 }
 
-export async function readHtmlIntroduction(blob: Blob, signal: AbortSignal) {
+export async function readHtmlIntroduction(blob: Blob, signal?: AbortSignal) {
   if (blob.size > MAX_HTML_INTRODUCTION_BYTES) throw new Error(HTML_INTRODUCTION_DOWNLOAD_NOTICE)
   const bytes = await blob.arrayBuffer()
-  signal.throwIfAborted()
+  signal?.throwIfAborted()
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 }
 
 export async function previewAttachmentText(
-  base: string,
+  source: AttachmentLocation,
   file: AttachmentFile,
   signal: AbortSignal,
   refresh = false
 ) {
   if (file.size > MAX_ATTACHMENT_PREVIEW_BYTES)
     throw new Error('Attachment is too large to preview.')
-  const blob = await previewAttachmentBlob(base, file, signal, refresh)
+  const blob = await previewAttachmentBlob(source, file, signal, refresh)
   const text = await blob.text()
   signal.throwIfAborted()
   return text

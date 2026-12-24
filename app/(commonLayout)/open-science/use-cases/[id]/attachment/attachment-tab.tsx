@@ -122,7 +122,13 @@ export function AttachmentTab({
         <iframe src={url} title={file.name} className="h-[80vh] w-full border-0" />
       )}
       {kind === 'markdown' && (
-        <AttachmentNote text={text ?? ''} slug={slug} index={index} readImage={read} />
+        <AttachmentNote
+          fileId={file.id}
+          text={text ?? ''}
+          slug={slug}
+          index={index}
+          readImage={read}
+        />
       )}
       {kind === 'html' && (
         <AttachmentHtmlPreview

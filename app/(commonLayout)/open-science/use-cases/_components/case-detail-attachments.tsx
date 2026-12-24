@@ -6,9 +6,9 @@ import { Toolbar } from 'radix-ui'
 import {
   type KeyboardEvent,
   type ReactNode,
-  useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore
@@ -28,6 +28,7 @@ import {
   MAX_ATTACHMENT_IMAGE_PREVIEW_BYTES,
   MAX_ATTACHMENT_PREVIEW_BYTES,
   MAX_HTML_INTRODUCTION_BYTES,
+  noteReader,
   preflightAttachments,
   previewAttachmentBlob,
   readHtmlIntroduction,
@@ -210,16 +211,15 @@ function DetailAttachmentPanel({
   })
   const [panel, setPanel] = useState<Panel>()
   const file = panel && 'file' in panel ? panel.file : undefined
-  const readNoteImage = useCallback(
-    async (file: AttachmentFile, signal: AbortSignal) => {
-      if (listing && 'source' in listing)
-        return previewAttachmentBlob(listing.source.base, file, signal)
-      const blob = listing?.files[file.id]
-      if (!blob) throw new Error('The verified package is missing this image.')
-      return blob
-    },
-    [listing]
-  )
+  const readNoteImage = useMemo(() => {
+    if (!listing)
+      return async () => {
+        throw new Error('Missing package attachments.')
+      }
+    return 'source' in listing
+      ? noteReader(listing.source.base, listing.source.features)
+      : noteReader(listing.files)
+  }, [listing])
 
   useEffect(() => {
     if (!extractedBaseUrl) return
@@ -259,7 +259,7 @@ function DetailAttachmentPanel({
       }
       const blob =
         'source' in currentListing
-          ? await previewAttachmentBlob(currentListing.source.base, currentFile, signal, refresh)
+          ? await previewAttachmentBlob(currentListing.source, currentFile, signal, refresh)
           : currentListing.files[currentFile.id]
       signal.throwIfAborted()
       if (preview.kind === 'image') {
@@ -470,7 +470,7 @@ function DetailAttachmentPanel({
     else if (panel.status === 'download-only' && !isHtmlIntroduction(currentFile, listing.index))
       downloadSource =
         'source' in listing
-          ? attachmentUrl(listing.source.base, currentFile.name)
+          ? attachmentUrl(listing.source, currentFile)
           : listing.files[currentFile.id]
   }
 
@@ -561,7 +561,7 @@ function DetailAttachmentPanel({
                 label={`Download ${panel.file.name}`}
                 read={async (signal) =>
                   'source' in listing
-                    ? downloadVerifiedAttachmentBlob(listing.source.base, panel.file, signal)
+                    ? downloadVerifiedAttachmentBlob(listing.source, panel.file, signal)
                     : listing.files[panel.file.id]
                 }
               >
@@ -602,6 +602,7 @@ function DetailAttachmentPanel({
           listing ? (
             <div className={styles.markdown}>
               <AttachmentNote
+                fileId={panel.file.id}
                 index={listing.index}
                 slug={slug}
                 text={panel.text}
