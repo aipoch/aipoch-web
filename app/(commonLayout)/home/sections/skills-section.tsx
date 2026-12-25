@@ -9,7 +9,7 @@ export const HomeSkillsSection = ({ skillsCount }: { skillsCount: number }) => (
     <div className="mx-auto max-w-[944px]">
       <div className="text-center">
         <p className="font-mono text-[10px] uppercase tracking-[.06em] text-[#61615c]">
-          Agent Skills <span className="text-[#989894]">/ The library</span>
+          Agent Skills <span className="text-[#989894]">/ Website catalog</span>
         </p>
         <SkillsCountUp skillsCount={skillsCount} />
         <h2 className="mt-3 font-[Georgia] text-[36px] leading-[1.03] tracking-[-.04em] sm:text-[56px]">

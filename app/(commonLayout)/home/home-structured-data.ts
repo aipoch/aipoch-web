@@ -8,7 +8,6 @@ import { commonLayoutLastModified } from '@/lib/common-layout-metadata'
 import { SITE_DOMAIN } from '@/lib/config'
 import { openScienceScreenshotUrls } from '@/lib/open-science-media-assets'
 import { openScienceProductFacts } from '@/lib/open-science-product-facts'
-import { resolveSkillLibraryCount } from './home-data'
 
 export const HOMEPAGE_TITLE = 'AIPOCH | The Open-Source Harness for Scientific Research'
 export const HOMEPAGE_DESCRIPTION =
@@ -17,7 +16,7 @@ export const HOMEPAGE_DESCRIPTION =
 // Keep this fallback tied to the visible product snapshot, not deployment or SEO edit dates.
 export const HOMEPAGE_LAST_MODIFIED = openScienceProductFacts.releaseDate
 // UI changes must not rewrite product release dates or video upload dates.
-export const HOMEPAGE_LAYOUT_LAST_MODIFIED = '2026-12-16'
+export const HOMEPAGE_LAYOUT_LAST_MODIFIED = '2026-12-25'
 const HOMEPAGE_VIDEO_ASSET_HOST = 'statics.aipoch.com'
 const OPEN_SCIENCE_VIDEO_DURATION = 'PT1M0.48S'
 const DEFAULT_HOMEPAGE_VIDEO_NAME = 'AIPOCH Open-Science product tour'
@@ -153,15 +152,13 @@ export const buildHomepageStructuredData = ({
   lastModified,
   videoUrl,
   videoItems,
-  videoUploadDate,
-  skillsCount
+  videoUploadDate
 }: {
   releaseVersion?: string | null
   lastModified?: string | null
   videoUrl?: string | null
   videoItems?: HomepageVideoInput[] | null
   videoUploadDate?: string | null
-  skillsCount?: number | null
 }): {
   lastUpdated: HomepageLastUpdated
   schemas: Record<string, unknown>[]
@@ -173,11 +170,9 @@ export const buildHomepageStructuredData = ({
       }
     : DEFAULT_HOMEPAGE_LAST_UPDATED
   const webpageId = `${SITE_DOMAIN}/#webpage`
-  const currentSkillsCount = resolveSkillLibraryCount(skillsCount)
   const entityDescription =
-    `AIPOCH builds the open-source harness for scientific research. Open-Science is a ` +
-    `model-agnostic AI workbench; ${currentSkillsCount}+ medical research agent skills; every ` +
-    'skill audited before it ships.'
+    'AIPOCH Open-Science is an open-source, model-agnostic AI research workbench. ' +
+    'Browse the AIPOCH catalog of medical research skills and explore published evaluation results.'
 
   // Share the Organization data source with product pages to keep sameAs and @id consistent.
   const organizationSchema = {

@@ -22,7 +22,7 @@ export const homeHeroStats = [
   { value: String(openScienceProductFacts.agentFrameworks), label: 'AGENT FRAMEWORKS' },
   {
     value: String(openScienceProductFacts.marketplaceSkills),
-    label: 'MARKETPLACE SKILLS',
+    label: 'SKILLS IN THE OFFICIAL MARKETPLACE',
     detail: `${openScienceProductFacts.builtInSkills} BUILT-IN SKILLS`,
     testId: 'home-hero-stat-skills'
   },
