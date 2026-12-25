@@ -18,8 +18,8 @@ export const HomeEcosystemSection = ({ skillsCount }: { skillsCount: number }) =
             Scientific AI workflows
           </h2>
           <p className="text-base leading-[26px] text-[#292929]/62">
-            Open-Science runs and documents the work. Medical Research Skills provide vetted domain
-            methods, and MedSkillAudit checks each skill before release.
+            Open-Science runs and documents the work. Medical Research Skills provide methods for
+            specific tasks. MedSkillAudit evaluates skills for safety, correctness, and reliability.
           </p>
         </div>
       </div>
@@ -41,9 +41,9 @@ export const HomeEcosystemSection = ({ skillsCount }: { skillsCount: number }) =
             href: '/agent-skills/list',
             description: 'Domain knowledge and execution logic.',
             detail:
-              'Access 550+ vetted medical research skills covering analysis, reporting, data ops, and study operations.',
-            label: 'Skill library',
-            value: `${skillsCount} skills`,
+              'Browse medical research skills for literature review, study design, data analysis, and academic writing.',
+            label: 'Website catalog',
+            value: `${skillsCount} active skills`,
             showGithubStars: true
           },
           {
