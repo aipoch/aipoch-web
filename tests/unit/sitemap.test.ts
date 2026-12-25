@@ -61,7 +61,7 @@ const fetchBlogSitemap = mock(async () => [
   { url: `${siteDomain}/blog/existing-post`, last_modified: '2026-08-12' },
   { url: `${siteDomain}/blog/project-suncatcher-cooling`, last_modified: '2026-08-12' },
   { url: `${siteDomain}/blog/ai-pubmed-search`, last_modified: '2026-11-26T08:00:00Z' },
-  { url: `${siteDomain}/blog/newer-post`, last_modified: '2026-12-15T08:00:00Z' }
+  { url: `${siteDomain}/blog/newer-post`, last_modified: '2026-12-25T08:00:00Z' }
 ])
 mock.module('@/service/blog', () => ({ fetchBlogSitemap }))
 
@@ -99,7 +99,7 @@ globalThis.fetch = mock(async (input) => {
             change_frequency: 'weekly',
             priority: 0.8
           },
-          { url: `${siteDomain}/agent-skills/newer-skill`, last_modified: '2026-10-21T08:00:00Z' },
+          { url: `${siteDomain}/agent-skills/newer-skill`, last_modified: '2026-12-25T08:00:00Z' },
           { url: `${siteDomain}/agent-skills/undated-skill`, last_modified: 'invalid' }
         ]
       })
@@ -115,43 +115,33 @@ describe('sitemap', () => {
     const routes = await sitemap()
     expect(routes.some((route) => route.url.includes('/replay/dot-science'))).toBe(false)
     expect(routes.some((route) => /\/(open-lab|lab-media)$/.test(route.url))).toBe(false)
-    // Track gallery and overview media changes independently from replay pages.
-    for (const [path, date] of [
-      ['/open-science/use-cases/how-far-has-ai-drug-discovery-really-gotten', '2026-12-24'],
-      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter', '2026-12-24'],
-      ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-12-24'],
-      ['/open-science/use-cases', '2026-12-10'],
-      ['/open-science/use-cases/invariant-subspace-laboratory', '2026-12-10'],
-      ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-24'],
-      ['/open-science/use-cases/a-million-examples-is-that-a-proof', '2026-12-24'],
-      ['/open-science/use-cases/a-million-examples-is-that-a-proof/replay', '2026-12-24'],
-      ['/open-science/use-cases/interactive-lab', '2026-12-10'],
-      ['/open-science/use-cases/interactive-lab/replay', '2026-12-24'],
-      ['/open-science/use-cases/diet-diversity-does-the-gut-microbiome-differ', '2026-12-24'],
-      ['/open-science/use-cases/nvda-all-at-once-or-four-weeks', '2026-12-24'],
-      [
-        '/open-science/use-cases/first-flight-vs-evening-flight-which-is-more-reliable',
-        '2026-12-24'
-      ],
-      ['/open-science/use-cases/can-a-simple-algorithm-beat-ai-at-wordle', '2026-12-24']
-    ]) {
-      expect(routes.find((route) => route.url === `${siteDomain}${path}`)?.lastModified).toEqual(
-        new Date(date)
-      )
-    }
-    // The attachment panel also ships on media-rich case replays.
+    const paths = routes.filter(({ url }) => url.includes('/open-science/use-cases'))
     for (const path of [
-      '/open-science/use-cases/diet-diversity-does-the-gut-microbiome-differ/replay',
-      '/open-science/use-cases/nvda-all-at-once-or-four-weeks/replay',
-      '/open-science/use-cases/first-flight-vs-evening-flight-which-is-more-reliable/replay',
-      '/open-science/use-cases/can-a-simple-algorithm-beat-ai-at-wordle/replay'
+      'how-far-has-ai-drug-discovery-really-gotten',
+      '99-pure-does-molecular-handedness-matter',
+      'invariant-subspace-laboratory',
+      'a-million-examples-is-that-a-proof',
+      'interactive-lab',
+      'diet-diversity-does-the-gut-microbiome-differ',
+      'nvda-all-at-once-or-four-weeks',
+      'first-flight-vs-evening-flight-which-is-more-reliable',
+      'can-a-simple-algorithm-beat-ai-at-wordle'
     ]) {
-      expect(routes.find((route) => route.url === `${siteDomain}${path}`)?.lastModified).toEqual(
-        new Date('2026-12-24')
-      )
+      for (const suffix of ['', '/replay']) {
+        expect(paths).toContainEqual(
+          expect.objectContaining({
+            url: `${siteDomain}/open-science/use-cases/${path}${suffix}`,
+            lastModified: new Date('2026-12-25')
+          })
+        )
+      }
     }
+    expect(paths.find(({ url }) => url.endsWith('/use-cases'))?.lastModified).toEqual(
+      new Date('2026-12-25')
+    )
   })
-  test('dates the gallery, Three-Body and changed recommendations only after publication', async () => {
+
+  test('includes Three-Body only after publication and preserves the newer navigation date', async () => {
     const { default: sitemap } = await import('../../app/sitemap')
     const root = `${siteDomain}/open-science/use-cases`
     const before = await sitemap()
@@ -159,20 +149,13 @@ describe('sitemap', () => {
     try {
       published = true
       const routes = await sitemap()
-      const changed = routes.filter(
-        (route) =>
-          route.url.startsWith(root) &&
-          route.lastModified?.valueOf() === new Date('2026-12-22').valueOf()
-      )
-      expect(changed.map((route) => route.url.slice(root.length)).sort()).toEqual([
-        '',
-        '/three-body-observatory'
-      ])
-      expect(
-        routes.find(({ url }) => url === `${root}/three-body-observatory/replay`)?.lastModified
-      ).toEqual(new Date('2026-12-24'))
+      for (const suffix of ['', '/replay']) {
+        expect(
+          routes.find(({ url }) => url === `${root}/three-body-observatory${suffix}`)?.lastModified
+        ).toEqual(new Date('2026-12-25'))
+      }
       for (const route of before.filter(({ url }) => url.startsWith(root))) {
-        if (!changed.some(({ url }) => url === route.url)) expect(routes).toContainEqual(route)
+        expect(routes).toContainEqual(route)
       }
     } finally {
       published = false
@@ -196,6 +179,16 @@ describe('sitemap', () => {
     const { default: sitemap } = await import('../../app/sitemap')
 
     const routes = await sitemap()
+    for (const path of ['/enterprise', '/pricing']) {
+      expect(routes.filter(({ url }) => url === `${siteDomain}${path}`)).toEqual([
+        {
+          url: `${siteDomain}${path}`,
+          changeFrequency: 'monthly',
+          priority: 0.8,
+          lastModified: new Date('2026-12-25')
+        }
+      ])
+    }
     const homepageRoute = routes.find((route) => route.url === siteDomain)
     const openScienceRoute = routes.find((route) => route.url === `${siteDomain}/open-science`)
     const openScienceDownloadRoute = routes.find(
@@ -216,51 +209,51 @@ describe('sitemap', () => {
       (route) => route.url === `${siteDomain}/guides/what-is-a-skill`
     )
 
-    expect((homepageRoute?.lastModified as Date).toISOString()).toBe('2026-12-16T00:00:00.000Z')
+    expect((homepageRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
 
     expect(openScienceRoute).toMatchObject({
       changeFrequency: 'weekly',
       priority: 0.8
     })
-    expect((openScienceRoute?.lastModified as Date).toISOString()).toBe('2026-11-13T00:00:00.000Z')
+    expect((openScienceRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
 
     expect(openScienceDownloadRoute).toMatchObject({
       changeFrequency: 'weekly',
       priority: 0.8
     })
     expect((openScienceDownloadRoute?.lastModified as Date).toISOString()).toBe(
-      '2026-11-25T00:00:00.000Z'
+      '2026-12-25T00:00:00.000Z'
     )
 
     expect(medFlowRoute).toMatchObject({
       changeFrequency: 'monthly',
       priority: 0.8
     })
-    expect((medFlowRoute?.lastModified as Date).toISOString()).toBe('2026-11-18T00:00:00.000Z')
+    expect((medFlowRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
 
     expect(agentSkillsRoute).toMatchObject({
       changeFrequency: 'weekly',
       priority: 0.8
     })
-    expect((agentSkillsRoute?.lastModified as Date).toISOString()).toBe('2026-10-20T00:00:00.000Z')
+    expect((agentSkillsRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
 
     expect(medSkillAuditRoute).toMatchObject({
       changeFrequency: 'monthly',
       priority: 0.8
     })
     expect((medSkillAuditRoute?.lastModified as Date).toISOString()).toBe(
-      '2026-10-21T00:00:00.000Z'
+      '2026-12-25T00:00:00.000Z'
     )
-    expect((skillsListRoute?.lastModified as Date).toISOString()).toBe('2026-10-20T00:00:00.000Z')
-    expect((skillDetailRoute?.lastModified as Date).toISOString()).toBe('2026-10-20T00:00:00.000Z')
-    expect((blogRoute?.lastModified as Date).toISOString()).toBe('2026-12-14T00:00:00.000Z')
+    expect((skillsListRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
+    expect((skillDetailRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
+    expect((blogRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
     expect(guidesIndexRoute).toBeUndefined()
     expect(guideDetailRoute).toMatchObject({
       url: `${siteDomain}/guides/what-is-a-skill`,
       changeFrequency: 'weekly',
       priority: 0.7
     })
-    expect((guideDetailRoute?.lastModified as Date).toISOString()).toBe('2026-10-20T00:00:00.000Z')
+    expect((guideDetailRoute?.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
     expect(routes.some((route) => route.url === `${siteDomain}/community`)).toBe(false)
     expect(routes.some((route) => route.url === `${siteDomain}/medflow-redesign`)).toBe(false)
   })
@@ -276,7 +269,7 @@ describe('sitemap', () => {
       `${siteDomain}/guides/build-your-own-skill`
     ])
     for (const route of guideRoutes) {
-      expect((route.lastModified as Date).toISOString()).toBe('2026-10-20T00:00:00.000Z')
+      expect((route.lastModified as Date).toISOString()).toBe('2026-12-25T00:00:00.000Z')
     }
   })
 
@@ -288,22 +281,22 @@ describe('sitemap', () => {
     const routeDate = (url: string) =>
       (routes.find((route) => route.url === url)?.lastModified as Date)?.toISOString()
 
-    expect(routeDate(`${siteDomain}/blog`)).toBe('2026-12-14T00:00:00.000Z')
-    expect(routeDate(`${siteDomain}/agent-skills/list`)).toBe('2026-10-20T00:00:00.000Z')
-    expect(routeDate(`${siteDomain}/blog/existing-post`)).toBe('2026-12-14T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog`)).toBe('2026-12-25T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/agent-skills/list`)).toBe('2026-12-25T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog/existing-post`)).toBe('2026-12-25T00:00:00.000Z')
     expect(routeDate(`${siteDomain}/blog/project-suncatcher-cooling`)).toBe(
-      '2026-12-14T00:00:00.000Z'
+      '2026-12-25T00:00:00.000Z'
     )
-    expect(routeDate(`${siteDomain}/blog/ai-pubmed-search`)).toBe('2026-12-14T00:00:00.000Z')
-    expect(routeDate(`${siteDomain}/blog/newer-post`)).toBe('2026-12-15T08:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog/ai-pubmed-search`)).toBe('2026-12-25T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/blog/newer-post`)).toBe('2026-12-25T08:00:00.000Z')
     expect(routeDate(`${siteDomain}/docs/getting-started`)).toBe('2026-08-17T08:30:00.000Z')
     for (const route of routes.filter((route) => !route.url.startsWith(`${siteDomain}/docs/`))) {
       expect(new Date(route.lastModified as Date).getTime()).toBeGreaterThanOrEqual(
-        Date.parse('2026-10-20')
+        Date.parse('2026-12-25')
       )
     }
-    expect(routeDate(`${siteDomain}/benchmark/open-science`)).toBe('2026-12-16T00:00:00.000Z')
-    expect(routeDate(`${siteDomain}/benchmark/medskillaudit`)).toBe('2026-10-21T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/benchmark/open-science`)).toBe('2026-12-25T00:00:00.000Z')
+    expect(routeDate(`${siteDomain}/benchmark/medskillaudit`)).toBe('2026-12-25T00:00:00.000Z')
     for (const excluded of [
       '/medskillaudit',
       '/benchmark',
@@ -323,10 +316,10 @@ describe('sitemap', () => {
         routes.find((route) => route.url === `${siteDomain}/agent-skills/${slug}`)
           ?.lastModified as Date
       )?.toISOString()
-    expect(date('demo-skill')).toBe('2026-10-20T00:00:00.000Z')
-    expect(date('newer-skill')).toBe('2026-10-21T08:00:00.000Z')
-    expect(date('undated-skill')).toBe('2026-10-20T00:00:00.000Z')
-    expect(date('list')).toBe('2026-10-20T00:00:00.000Z')
+    expect(date('demo-skill')).toBe('2026-12-25T00:00:00.000Z')
+    expect(date('newer-skill')).toBe('2026-12-25T08:00:00.000Z')
+    expect(date('undated-skill')).toBe('2026-12-25T00:00:00.000Z')
+    expect(date('list')).toBe('2026-12-25T00:00:00.000Z')
     expect(routes.some((route) => route.url.includes('/leaderboard'))).toBe(false)
   })
 

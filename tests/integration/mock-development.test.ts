@@ -936,10 +936,10 @@ describe('mock development end to end', () => {
       const sitemap = (await (await fetch(`${web}/sitemap.xml`)).text()).replace(/>\s+</g, '><')
       for (const item of manifestSample) {
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-18T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}</loc><lastmod>2026-12-25T00:00:00.000Z</lastmod>`
         )
         expect(sitemap).toContain(
-          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-18T00:00:00.000Z</lastmod>`
+          `/open-science/use-cases/${item.name}/replay</loc><lastmod>2026-12-25T00:00:00.000Z</lastmod>`
         )
         const detailHtml = await (await fetch(`${web}/open-science/use-cases/${item.name}`)).text()
         expect(detailHtml).toContain(`href="/open-science/use-cases/${item.name}/replay"`)
@@ -1886,6 +1886,8 @@ describe('mock development end to end', () => {
       ['/', 'Local mock release'],
       ['/agent-skills/literature-review', 'Literature Review'],
       ['/blog/release-notes', 'Local research notes'],
+      ['/enterprise', 'Manage your team.'],
+      ['/pricing', 'Plans and pricing'],
       ['/leaderboard', 'Literature Review'],
       ['/leaderboard/daily', 'Literature Review'],
       ['/leaderboard/items/literature-review-result', 'literature-review'],
@@ -1907,7 +1909,7 @@ describe('mock development end to end', () => {
           ...html.matchAll(/<script[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/g)
         ].flatMap((match) => JSON.parse(match[1]))
         expect(schemas.find((schema) => schema['@type'] === 'WebPage')).toMatchObject({
-          dateModified: '2026-10-20'
+          dateModified: '2026-12-25'
         })
         expect(schemas.find((schema) => schema['@type'] === 'SoftwareApplication')).toMatchObject({
           dateModified: '2026-09-01T00:00:00.000Z',
@@ -1918,22 +1920,22 @@ describe('mock development end to end', () => {
     expect((await fetch(`${web}/community/posts/1`)).status).toBe(404)
     const sitemap = await (await fetch(`${web}/sitemap.xml`)).text()
     expect(sitemap).toContain('/agent-skills/literature-review</loc>')
-    for (const [path, date] of [
-      ['', '2026-12-16'],
-      ['/agent-skills/list', '2026-10-20'],
-      ['/agent-skills/literature-review', '2026-10-20'],
-      ['/blog', '2026-12-14'],
-      ['/blog/release-notes', '2026-12-14'],
-      ['/benchmark/open-science', '2026-12-16'],
-      ['/benchmark/medskillaudit', '2026-10-21']
+    for (const path of [
+      '',
+      '/enterprise',
+      '/pricing',
+      '/agent-skills/list',
+      '/agent-skills/literature-review',
+      '/blog',
+      '/blog/release-notes',
+      '/benchmark/open-science',
+      '/benchmark/medskillaudit',
+      '/open-science/download'
     ]) {
       expect(sitemap).toContain(
-        `<loc>https://aipoch.com${path}</loc>\n<lastmod>${date}T00:00:00.000Z</lastmod>`
+        `<loc>https://aipoch.com${path}</loc>\n<lastmod>2026-12-25T00:00:00.000Z</lastmod>`
       )
     }
-    expect(sitemap).toContain(
-      '<loc>https://aipoch.com/open-science/download</loc>\n<lastmod>2026-11-25T00:00:00.000Z</lastmod>'
-    )
     expect(sitemap).not.toContain('<loc>https://aipoch.com/medskillaudit</loc>')
     expect(sitemap).not.toContain('/leaderboard')
     expect(sitemap).not.toContain('/claim/')
@@ -2896,7 +2898,7 @@ describe('mock development end to end', () => {
         const schemas = await page.locator('script[type="application/ld+json"]').allTextContents()
         const parsed = schemas.map((schema) => JSON.parse(schema))
         expect(parsed.find((schema) => schema['@type'] === 'WebPage').dateModified).toBe(
-          '2026-10-20'
+          '2026-12-25'
         )
         expect(
           parsed.find((schema) => schema['@type'] === 'SoftwareApplication').dateModified

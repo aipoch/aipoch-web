@@ -142,6 +142,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: 'weekly',
       priority: 0.8
     }),
+    ...['/enterprise', '/pricing'].map((path) =>
+      withReliableLastModified({
+        url: `${SITE_DOMAIN}${path}`,
+        changeFrequency: 'monthly',
+        priority: 0.8
+      })
+    ),
     withReliableLastModified({
       url: `${SITE_DOMAIN}/medflow`,
       lastModified: MEDFLOW_PAGE_LAST_MODIFIED,
