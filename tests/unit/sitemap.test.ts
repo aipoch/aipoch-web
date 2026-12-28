@@ -185,7 +185,7 @@ describe('sitemap', () => {
           url: `${siteDomain}${path}`,
           changeFrequency: 'monthly',
           priority: 0.8,
-          lastModified: new Date('2026-12-25')
+          lastModified: new Date('2026-12-28')
         }
       ])
     }
