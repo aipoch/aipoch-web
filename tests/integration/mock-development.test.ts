@@ -2576,6 +2576,36 @@ describe('mock development end to end', () => {
     }
   }, 60000)
 
+  test('team demo submits through the mock adapter after correcting a rate-limited request', async () => {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage()
+      await page.goto(`${web}/pricing`)
+      await page.getByRole('button', { name: 'Reject non-essential', exact: true }).click()
+      await page.getByRole('button', { name: 'Book a demo' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('First name').fill('Jane')
+      await dialog.getByLabel('Last name').fill('Smith')
+      await dialog.getByLabel('Work email').fill('rate-limit@example.test')
+      await dialog.getByLabel('Organization').fill('Northlake Lab')
+      await dialog.getByLabel('Team size').selectOption('11–50')
+      const submit = async () => {
+        await dialog.getByRole('button', { name: 'Preview demo request' }).click()
+        const response = page.waitForResponse(`${api}/api/v1/team-bookings`)
+        await dialog.getByRole('button', { name: 'Submit demo request' }).click()
+        return response
+      }
+      expect((await submit()).status()).toBe(429)
+      await browserExpect(dialog.getByRole('alert')).toContainText('Too many requests')
+      await dialog.getByRole('button', { name: 'Edit request' }).click()
+      await dialog.getByLabel('Work email').fill('jane@example.org')
+      expect((await submit()).status()).toBe(201)
+      await browserExpect(dialog).toContainText('Demo request received.')
+    } finally {
+      await browser.close()
+    }
+  }, 60000)
+
   test('client navigation stays mocked and claim state survives reload', async () => {
     const browser = await chromium.launch()
     try {

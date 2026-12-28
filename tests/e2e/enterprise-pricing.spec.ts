@@ -68,7 +68,7 @@ test('anchors, feature filtering and exclusive FAQs work after client navigation
 })
 
 for (const route of ['enterprise', 'pricing']) {
-  test(`${route} validates, previews and edits the request locally`, async ({ page }) => {
+  test(`${route} validates, previews and submits only after confirmation`, async ({ page }) => {
     await visit(page, `/${route}`)
     const opener = page.getByRole('button', { name: 'Book a demo' }).first()
     await opener.click()
@@ -92,10 +92,52 @@ for (const route of ['enterprise', 'pricing']) {
     await expect(preview).toContainText('preview-user@example.test')
     await preview.getByRole('button', { name: 'Edit request' }).click()
     await expect(dialog.getByLabel('First name')).toHaveValue('Ada')
-    await page.keyboard.press('Escape')
-    await expect(dialog).toBeHidden()
-    await expect(opener).toBeFocused()
+    await dialog.getByLabel('Your role').fill(' Research lead ')
+    await submit.click()
     expect(sent).toEqual([])
+
+    const requests: unknown[] = []
+    await page.route('**/api/v1/team-bookings', async (intercept) => {
+      requests.push(intercept.request().postDataJSON())
+      if (requests.length === 1) {
+        if (route === 'enterprise') return intercept.abort()
+        return intercept.fulfill({
+          status: 422,
+          json: { code: 422, data: { errors: [{ loc: ['body', 'work_email'] }] } }
+        })
+      }
+      await intercept.fulfill({
+        status: 201,
+        json: { code: 20000, msg: 'Success', data: { message: 'Demo request received.' } }
+      })
+    })
+    const confirm = preview.getByRole('button', { name: 'Submit demo request' })
+    await confirm.click()
+    await expect(preview.getByRole('alert')).toContainText(
+      route === 'enterprise' ? 'couldn’t confirm' : 'check your work email'
+    )
+    await preview.getByRole('button', { name: 'Edit request' }).click()
+    await expect(dialog.getByLabel('Your role')).toHaveValue(' Research lead ')
+    await dialog.getByLabel('Work email').fill('ada@example.org')
+    await submit.click()
+    await confirm.click()
+    const success = page.getByRole('dialog', { name: 'Demo request received.' })
+    await expect(success).toBeVisible()
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toEqual({
+      first_name: 'Ada',
+      last_name: 'Test',
+      work_email: 'ada@example.org',
+      organization: 'Example lab',
+      role: 'Research lead',
+      team_size: '2–10',
+      explore: null
+    })
+    await page.keyboard.press('Escape')
+    await expect(success).toBeHidden()
+    await expect(opener).toBeFocused()
+    await opener.click()
+    await expect(dialog.getByLabel('First name')).toHaveValue('')
   })
 }
 
