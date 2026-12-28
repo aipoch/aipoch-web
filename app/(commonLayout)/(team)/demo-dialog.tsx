@@ -9,13 +9,14 @@ import {
   useRef,
   useState
 } from 'react'
-import {
-  bookingErrorMessage,
-  submitTeamBooking,
-  type TeamBooking,
-  teamSizes
-} from '@/service/team-bookings'
+import { bookingLimits, teamSizes } from '@/lib/team-booking'
+import { submitTeamBooking, type TeamBooking } from '@/service/team-bookings'
 import styles from './team.module.css'
+
+type DemoState =
+  | { step: 'form' | 'received' }
+  | { step: 'preview'; booking: TeamBooking; error?: string }
+  | { step: 'submitting'; booking: TeamBooking }
 
 const DemoContext = createContext<() => void>(() => {})
 
@@ -32,10 +33,11 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const panel = useRef<HTMLDivElement>(null)
-  const [preview, setPreview] = useState<TeamBooking | null>(null)
-  const [sending, setSending] = useState(false)
-  const [received, setReceived] = useState(false)
-  const [error, setError] = useState('')
+  const [state, setState] = useState<DemoState>({ step: 'form' })
+  const preview = 'booking' in state ? state.booking : null
+  const sending = state.step === 'submitting'
+  const received = state.step === 'received'
+  const error = state.step === 'preview' ? state.error : undefined
 
   useLayoutEffect(() => {
     if (!dialog.current?.open) return
@@ -49,37 +51,35 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     const value = (key: string) => String(fields.get(key) ?? '').trim()
     const size = teamSizes.find((size) => size === value('teamSize'))
     if (!size) return
-    setPreview({
-      first_name: value('firstName'),
-      last_name: value('lastName'),
-      work_email: value('email'),
-      organization: value('organization'),
-      role: value('role') || null,
-      team_size: size,
-      explore: value('needs') || null
+    setState({
+      step: 'preview',
+      booking: {
+        first_name: value('firstName'),
+        last_name: value('lastName'),
+        work_email: value('email'),
+        organization: value('organization'),
+        role: value('role') || null,
+        team_size: size,
+        explore: value('needs') || null
+      }
     })
   }
 
   async function submitRequest() {
-    if (!preview || sending) return
-    setSending(true)
-    setError('')
-    try {
-      await submitTeamBooking(preview)
-      form.current?.reset()
-      setPreview(null)
-      setReceived(true)
-    } catch (error) {
-      setError(bookingErrorMessage(error))
-    } finally {
-      setSending(false)
+    if (state.step !== 'preview') return
+    const { booking } = state
+    setState({ step: 'submitting', booking })
+    const result = await submitTeamBooking(booking)
+    if (!result.ok) {
+      setState({ step: 'preview', booking, error: result.message })
+      return
     }
+    form.current?.reset()
+    setState({ step: 'received' })
   }
 
   function resetStep() {
-    setPreview(null)
-    setReceived(false)
-    setError('')
+    setState({ step: 'form' })
   }
 
   return (
@@ -123,7 +123,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
                   pattern=".*\S.*"
                   autoComplete="given-name"
                   placeholder="Jane"
-                  maxLength={80}
+                  maxLength={bookingLimits.first_name}
                   required
                 />
               </label>
@@ -134,7 +134,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
                   pattern=".*\S.*"
                   autoComplete="family-name"
                   placeholder="Smith"
-                  maxLength={80}
+                  maxLength={bookingLimits.last_name}
                   required
                 />
               </label>
@@ -146,7 +146,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
                   pattern=".+@.+\..+"
                   autoComplete="email"
                   placeholder="jane@institute.org"
-                  maxLength={160}
+                  maxLength={bookingLimits.work_email}
                   required
                 />
               </label>
@@ -157,7 +157,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
                   pattern=".*\S.*"
                   autoComplete="organization"
                   placeholder="Your team or organization"
-                  maxLength={160}
+                  maxLength={bookingLimits.organization}
                   required
                 />
               </label>
@@ -167,7 +167,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
                   name="role"
                   autoComplete="organization-title"
                   placeholder="Research lead"
-                  maxLength={120}
+                  maxLength={bookingLimits.role}
                 />
               </label>
               <label>
@@ -186,7 +186,7 @@ export function DemoProvider({ children }: { children: ReactNode }) {
                 <textarea
                   name="needs"
                   placeholder="Your workflow, model setup or deployment requirements…"
-                  maxLength={2000}
+                  maxLength={bookingLimits.explore}
                 />
               </label>
               <p className="col-span-full text-xs">

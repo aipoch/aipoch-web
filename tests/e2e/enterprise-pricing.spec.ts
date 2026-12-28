@@ -67,79 +67,90 @@ test('anchors, feature filtering and exclusive FAQs work after client navigation
   await expect(page.locator('#workspace h2')).toBeInViewport()
 })
 
-for (const route of ['enterprise', 'pricing']) {
-  test(`${route} validates, previews and submits only after confirmation`, async ({ page }) => {
-    await visit(page, `/${route}`)
-    const opener = page.getByRole('button', { name: 'Book a demo' }).first()
-    await opener.click()
-    const dialog = page.getByRole('dialog', { name: 'Let’s meet your team.' })
-    const submit = dialog.getByRole('button', { name: 'Preview demo request' })
-    await submit.click()
-    await expect(dialog.getByLabel('First name')).toBeFocused()
-    const sent: string[] = []
-    page.on('request', (request) => {
-      if (request.method() === 'POST' || request.url().includes('preview-user'))
-        sent.push(request.url())
-    })
-    await dialog.getByLabel('First name').fill('Ada')
-    await dialog.getByLabel('Last name').fill('Test')
-    await dialog.getByLabel('Work email').fill('preview-user@example.test')
-    await dialog.getByLabel('Organization').fill('Example lab')
-    await dialog.getByLabel('Team size').selectOption({ label: '2–10 researchers' })
-    await submit.click()
-    const preview = page.getByRole('dialog', { name: 'Your demo request preview.' })
-    await expect(preview).toContainText('Nothing has been sent')
-    await expect(preview).toContainText('preview-user@example.test')
-    await preview.getByRole('button', { name: 'Edit request' }).click()
-    await expect(dialog.getByLabel('First name')).toHaveValue('Ada')
-    await dialog.getByLabel('Your role').fill(' Research lead ')
-    await submit.click()
-    expect(sent).toEqual([])
+test('the Enterprise footer and Pricing card open the shared demo form', async ({ page }) => {
+  await visit(page, '/enterprise')
+  const openers = page.getByRole('button', { name: 'Book a demo' })
+  await expect(openers).toHaveCount(2)
+  await openers.last().click()
+  const dialog = page.getByRole('dialog', { name: 'Let’s meet your team.' })
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.goto('/pricing')
+  await openers.click()
+  await expect(dialog).toBeVisible()
+})
 
-    const requests: unknown[] = []
-    await page.route('**/api/v1/team-bookings', async (intercept) => {
-      requests.push(intercept.request().postDataJSON())
-      if (requests.length === 1) {
-        if (route === 'enterprise') return intercept.abort()
-        return intercept.fulfill({
-          status: 422,
-          json: { code: 422, data: { errors: [{ loc: ['body', 'work_email'] }] } }
-        })
-      }
-      await intercept.fulfill({
-        status: 201,
-        json: { code: 20000, msg: 'Success', data: { message: 'Demo request received.' } }
+test('demo preview stays local and confirmation sends one request per attempt', async ({
+  page
+}) => {
+  await visit(page, '/enterprise')
+  const opener = page.getByRole('button', { name: 'Book a demo' }).first()
+  const dialog = page.getByRole('dialog')
+  const preview = dialog.getByRole('button', { name: 'Preview demo request' })
+  const submit = dialog.getByRole('button', { name: 'Submit demo request' })
+  const edit = dialog.getByRole('button', { name: 'Edit request' })
+  const requests: unknown[] = []
+  const pending = Promise.withResolvers<void>()
+  await page.route('**/api/v1/team-bookings', async (route) => {
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 1) {
+      return route.fulfill({
+        status: 422,
+        json: {
+          code: 422,
+          data: { errors: [{ loc: ['body', 'work_email'], type: 'value_error' }] }
+        }
       })
-    })
-    const confirm = preview.getByRole('button', { name: 'Submit demo request' })
-    await confirm.click()
-    await expect(preview.getByRole('alert')).toContainText(
-      route === 'enterprise' ? 'couldn’t confirm' : 'check your work email'
-    )
-    await preview.getByRole('button', { name: 'Edit request' }).click()
-    await expect(dialog.getByLabel('Your role')).toHaveValue(' Research lead ')
-    await dialog.getByLabel('Work email').fill('ada@example.org')
-    await submit.click()
-    await confirm.click()
-    const success = page.getByRole('dialog', { name: 'Demo request received.' })
-    await expect(success).toBeVisible()
-    expect(requests).toHaveLength(2)
-    expect(requests[1]).toEqual({
-      first_name: 'Ada',
-      last_name: 'Test',
-      work_email: 'ada@example.org',
-      organization: 'Example lab',
-      role: 'Research lead',
-      team_size: '2–10',
-      explore: null
-    })
-    await page.keyboard.press('Escape')
-    await expect(success).toBeHidden()
-    await expect(opener).toBeFocused()
-    await opener.click()
-    await expect(dialog.getByLabel('First name')).toHaveValue('')
+    }
+    if (requests.length === 2) return route.abort()
+    await pending.promise
+    await route.fulfill({ status: 201, json: { code: 20000, data: { message: '' } } })
   })
-}
+  await opener.click()
+  await preview.click()
+  await expect(dialog.getByLabel('First name')).toBeFocused()
+  await dialog.getByLabel('First name').fill('Ada')
+  await dialog.getByLabel('Last name').fill('Test')
+  await dialog.getByLabel('Work email').fill('ada..test@example.org')
+  await dialog.getByLabel('Organization').fill('Example lab')
+  await dialog.getByLabel('Team size').selectOption({ label: '2–10 researchers' })
+  await preview.click()
+  await expect(dialog).toContainText('ada..test@example.org')
+  await edit.click()
+  await expect(dialog.getByLabel('First name')).toHaveValue('Ada')
+  await dialog.getByLabel('Your role').fill(' Research lead ')
+  await preview.click()
+  await expect(submit).toBeVisible()
+  expect(requests).toHaveLength(0)
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toContainText('check your work email')
+  await edit.click()
+  await expect(dialog.getByLabel('Your role')).toHaveValue(' Research lead ')
+  await dialog.getByLabel('Work email').fill('ada@example.org')
+  await preview.click()
+  await submit.click()
+  await expect(dialog.getByRole('alert')).toContainText('couldn’t confirm')
+  await submit.dblclick()
+  await expect(edit).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Submitting…' })).toBeDisabled()
+  pending.resolve()
+  await expect(dialog).toContainText('Demo request received.')
+  expect(requests).toHaveLength(3)
+  expect(requests[2]).toEqual(requests[1])
+  expect(requests[2]).toEqual({
+    first_name: 'Ada',
+    last_name: 'Test',
+    work_email: 'ada@example.org',
+    organization: 'Example lab',
+    role: 'Research lead',
+    team_size: '2–10',
+    explore: null
+  })
+  await page.keyboard.press('Escape')
+  await expect(opener).toBeFocused()
+  await opener.click()
+  await expect(dialog.getByLabel('First name')).toHaveValue('')
+})
 
 test('the narrow layout keeps the artwork, plan lists and links inside the viewport', async ({
   page
