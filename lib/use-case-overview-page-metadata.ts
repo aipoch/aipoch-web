@@ -112,7 +112,6 @@ const publicationOrderUpdates = new Set([
   'the-matrix-multiplication-exponent-is-9-4-what-is-new-and-what-is-formalized',
   'we-keep-arguing-in-the-studio-about-product-phot',
   'webb-n159-stellar-nursery-how-big-is-one-pixel',
-  'weight-space-programming-did-every-math-problem-improve',
   'where-do-alpha-fold-protein-structures-lose-confidence',
   'which-deal-is-actually-cheaper',
   'which-planet-is-most-like-earth-and-who-decides',
@@ -122,9 +121,10 @@ const publicationOrderUpdates = new Set([
 ])
 
 export const THREE_BODY_PUBLICATION_DATE = '2026-12-22'
+export const CELESTIMO_PUBLICATION_DATE = '2026-12-28'
 
-// Only these existing overviews gained a Three-Body card in their top three recommendations.
-const threeBodyRelatedUpdates = new Set([
+// These overviews gained a new top-three recommendation on both publication dates.
+const sharedRelatedUpdates = new Set([
   '99-pure-does-molecular-handedness-matter',
   'air-pollution-is-the-turning-point-real',
   'aqsoldb-scaffold-novelty-and-aqueous-solubility-prediction',
@@ -162,13 +162,25 @@ const threeBodyRelatedUpdates = new Set([
   'the-100-k-cliff',
   'the-matrix-multiplication-exponent-is-9-4-what-is-new-and-what-is-formalized',
   'we-keep-arguing-in-the-studio-about-product-phot',
-  'weight-space-programming-did-every-math-problem-improve',
   'which-planet-is-most-like-earth-and-who-decides',
   'why-do-coffee-and-sleep-studies-disagree'
 ])
 
-export function getUseCaseOverviewLastModified(slug: string, threeBodyPublished: boolean) {
-  if (threeBodyPublished && threeBodyRelatedUpdates.has(slug)) return THREE_BODY_PUBLICATION_DATE
+export function getUseCaseOverviewLastModified(
+  slug: string,
+  threeBodyPublished: boolean,
+  celestimoPublished: boolean
+) {
+  const shared = sharedRelatedUpdates.has(slug)
+  if (celestimoPublished && (shared || slug === 'kras-mutations-do-survival-patterns-differ')) {
+    return CELESTIMO_PUBLICATION_DATE
+  }
+  if (
+    threeBodyPublished &&
+    (shared || slug === 'weight-space-programming-did-every-math-problem-improve')
+  ) {
+    return THREE_BODY_PUBLICATION_DATE
+  }
   if (publicationOrderUpdates.has(slug)) return '2026-12-03'
   return '2026-11-19'
 }
