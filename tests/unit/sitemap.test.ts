@@ -12,9 +12,16 @@ const threeBody = {
   title: 'Three-Body Observatory',
   labManifestUrl: 'https://assets.example/three-body-observatory/lab.json'
 }
+const celestimo = {
+  slug: 'celestimo',
+  title: 'CELESTIMO — Interactive Oncology Survival Analysis',
+  labManifestUrl: 'https://assets.example/celestimo/lab.json'
+}
+let celestimoPublished = false
 let published = false
 mock.module('@/service/open-science-use-cases.server', () => ({
   fetchUseCaseSitemapEntries: async () => [
+    ...(celestimoPublished ? [celestimo] : []),
     ...(published ? [threeBody] : []),
     {
       slug: 'interactive-lab',
@@ -175,6 +182,40 @@ describe('sitemap', () => {
         if (!changed.some(({ url }) => url === route.url)) expect(routes).toContainEqual(route)
       }
     } finally {
+      published = false
+    }
+  })
+
+  test('publishes one CELESTIMO case and dates just the affected pages', async () => {
+    const { default: sitemap } = await import('../../app/sitemap')
+    const root = `${siteDomain}/open-science/use-cases`
+    try {
+      published = true
+      const before = await sitemap()
+      expect(before.some(({ url }) => url.includes('/celestimo'))).toBe(false)
+      celestimoPublished = true
+      const routes = await sitemap()
+      const changed = routes
+        .filter(
+          ({ url, lastModified }) =>
+            url.startsWith(root) && lastModified?.valueOf() === Date.parse('2026-12-28')
+        )
+        .map(({ url }) => url.slice(root.length))
+        .sort()
+      expect(changed).toEqual([
+        '',
+        '/99-pure-does-molecular-handedness-matter',
+        '/celestimo',
+        '/celestimo/replay',
+        '/diet-diversity-does-the-gut-microbiome-differ',
+        '/nvda-all-at-once-or-four-weeks'
+      ])
+      expect(routes.filter(({ url }) => url.includes('/celestimo'))).toHaveLength(2)
+      for (const route of before.filter(({ url }) => url.startsWith(root))) {
+        if (!changed.includes(route.url.slice(root.length))) expect(routes).toContainEqual(route)
+      }
+    } finally {
+      celestimoPublished = false
       published = false
     }
   })
