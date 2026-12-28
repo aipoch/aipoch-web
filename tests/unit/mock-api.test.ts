@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { getResponse } from 'msw'
-import { skills } from '../../mocks/fixtures'
+import { skills, teamBooking } from '../../mocks/fixtures'
 import { createHandlers } from '../../mocks/handlers'
 
 const createMockHandler = () => {
@@ -138,6 +138,29 @@ describe('local mock API contracts', () => {
     expect((await data('/api/v1/posts/1/comments')).items[0].post_id).toBe(1)
     expect((await data('/api/v1/posts?search=nonexistent')).total).toBe(0)
   })
+  test('team demo submissions accept repeat requests and reject invalid fields', async () => {
+    const post = (overrides = {}) =>
+      request('/api/v1/team-bookings', { ...teamBooking, ...overrides })
+    for (const response of [await post(), await post({ role: null, explore: null })]) {
+      expect(response.status).toBe(201)
+      expect(await response.json()).toEqual({
+        code: 20000,
+        msg: 'Success',
+        data: { message: 'Demo request received.' }
+      })
+    }
+    for (const invalid of [
+      { team_size: '11–50 researchers' },
+      { source: 'custom' },
+      { first_name: ' ' }
+    ])
+      expect((await post(invalid)).status).toBe(422)
+    const limited = await post({ work_email: 'rate-limit@example.test' })
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('Retry-After')).toBe('60')
+    expect((await post({ work_email: 'error@example.test' })).status).toBe(500)
+  })
+
   test('validates waitlist input, preserves duplicates and supports explicit failures', async () => {
     expect((await request('/api/v1/members', { email: 'bad' })).status).toBe(400)
     const member = { display_name: 'Test User', email: 'user@example.test', source: 'medflowpre' }
