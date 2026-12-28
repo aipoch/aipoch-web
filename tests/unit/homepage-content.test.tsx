@@ -115,8 +115,8 @@ describe('Figma homepage with existing live data contracts', () => {
       '525',
       '48'
     ])
-    expect(hero).toContain('MARKETPLACE SKILLS')
-    expect(hero).toContain('24 BUILT-IN SKILLS')
+    expect(hero).toContain('SKILLS IN THE OFFICIAL MARKETPLACE')
+    expect(hero).toContain('27 BUILT-IN SKILLS')
     expect(hero).toContain('PROVIDER PRESETS')
   })
 
@@ -224,7 +224,11 @@ describe('Figma homepage with existing live data contracts', () => {
     expect(html).not.toContain('3.5K')
     expect(html).not.toContain('1.9K')
     const ecosystem = html.split('id="ecosystem"')[1]?.split('</section>')[0] ?? ''
-    expect(ecosystem).toContain('612 skills')
+    expect(ecosystem).toContain('Website catalog')
+    expect(ecosystem).toContain('612 active skills')
+    expect(ecosystem).not.toContain('550+')
+    expect(ecosystem).not.toContain('checks each skill before release')
+    expect(html).toContain('612 active skills in the website catalog')
     expect(ecosystem).toContain('href="https://github.com/aipoch/medical-research-skills"')
   })
 })

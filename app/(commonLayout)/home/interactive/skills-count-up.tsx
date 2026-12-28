@@ -25,9 +25,12 @@ export function SkillsCountUp({ skillsCount }: { skillsCount: number }) {
       ref={ref}
       className="mt-8 font-[Georgia] text-[80px] leading-none tracking-[-.06em] sm:text-[96px]"
     >
-      <span className="sr-only">{skillsCount} skills</span>
+      <span className="sr-only">{skillsCount} active skills in the website catalog</span>
       <span data-testid="skills-count" aria-hidden>
         {reduce ? skillsCount : count}
+      </span>
+      <span aria-hidden className="mt-2 block font-sans text-base leading-6 tracking-normal">
+        active skills
       </span>
     </p>
   )

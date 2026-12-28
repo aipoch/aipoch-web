@@ -40,8 +40,7 @@ export default async function Home() {
   const { lastUpdated, schemas } = buildHomepageStructuredData({
     releaseVersion: spotlight.releaseVersion,
     lastModified: spotlight.latestRelease.updateDate,
-    videoItems,
-    skillsCount
+    videoItems
   })
 
   return (
