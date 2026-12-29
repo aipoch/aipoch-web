@@ -16,9 +16,9 @@ describe('homepage GEO contracts', () => {
     const { buildOpenSciencePageGraph } = await import(
       '../../app/(commonLayout)/open-science/open-science-structured-data'
     )
-    const homepageOrganizationWithContext = buildHomepageStructuredData({
-      skillsCount: 550
-    }).schemas.find((schema) => schema['@type'] === 'Organization')
+    const homepageOrganizationWithContext = buildHomepageStructuredData({}).schemas.find(
+      (schema) => schema['@type'] === 'Organization'
+    )
     const { '@context': _context, ...homepageOrganization } = homepageOrganizationWithContext ?? {}
     const productOrganization = (
       buildOpenSciencePageGraph({
@@ -239,11 +239,16 @@ console.log(renderToStaticMarkup(await Home()))`
         'https://huggingface.co/AIPOCH-AI'
       ]
     })
+    const description =
+      'AIPOCH Open-Science is an open-source, model-agnostic AI research workbench. ' +
+      'Browse the AIPOCH catalog of medical research skills and explore published evaluation results.'
     expect(schemas.find((schema) => schema['@type'] === 'WebSite')).toMatchObject({
+      description,
       '@id': 'https://aipoch.com/#website',
       url: 'https://aipoch.com'
     })
     expect(schemas.find((schema) => schema['@type'] === 'WebPage')).toMatchObject({
+      description,
       '@id': 'https://aipoch.com/#webpage',
       url: 'https://aipoch.com',
       dateModified: '2026-12-25',

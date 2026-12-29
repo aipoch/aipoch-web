@@ -12,6 +12,7 @@ import { INTERNAL_API_URL, SITE_DOMAIN } from '@/lib/config'
 import { guidePageLastModified } from '@/lib/guide-page-metadata'
 import { getAllGuides } from '@/lib/guides'
 import {
+  CELESTIMO_PUBLICATION_DATE,
   getUseCaseOverviewLastModified,
   THREE_BODY_PUBLICATION_DATE
 } from '@/lib/use-case-overview-page-metadata'
@@ -35,10 +36,12 @@ const UPDATED_LAB_ENTRIES = new Set([
 ])
 const GUIDED_LAB_LAST_MODIFIED = '2026-11-25'
 const GUIDED_LAB_OVERVIEW_LAST_MODIFIED = '2026-12-10'
+const CELESTIMO_SLUG = 'celestimo'
 const THREE_BODY_SLUG = 'three-body-observatory'
 const labPublicationDates = new Map([
   ['invariant-subspace-laboratory', '2026-12-03'],
-  [THREE_BODY_SLUG, THREE_BODY_PUBLICATION_DATE]
+  [THREE_BODY_SLUG, THREE_BODY_PUBLICATION_DATE],
+  [CELESTIMO_SLUG, CELESTIMO_PUBLICATION_DATE]
 ])
 const OPEN_SCIENCE_USE_CASE_REPLAY_LAST_MODIFIED = '2026-12-24'
 const AGENT_SKILLS_LIST_LAST_MODIFIED = '2026-09-23'
@@ -105,6 +108,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       fetchOpenScienceDownloadManifest().catch(() => null),
       fetchUseCaseSitemapEntries()
     ])
+  const celestimoPublished = useCases.some(({ slug }) => slug === CELESTIMO_SLUG)
   const threeBodyPublished = useCases.some(({ slug }) => slug === THREE_BODY_SLUG)
   const openScienceReleaseDate = releaseManifest?.releaseDate
     ? toSchemaDate(releaseManifest.releaseDate, '')
@@ -138,7 +142,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       url: `${SITE_DOMAIN}/open-science/use-cases`,
       lastModified: latestPageDate(
         OPEN_SCIENCE_USE_CASES_LAST_MODIFIED,
-        threeBodyPublished ? THREE_BODY_PUBLICATION_DATE : undefined
+        threeBodyPublished ? THREE_BODY_PUBLICATION_DATE : undefined,
+        celestimoPublished ? CELESTIMO_PUBLICATION_DATE : undefined
       ),
       changeFrequency: 'weekly',
       priority: 0.8
@@ -230,7 +235,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         UPDATED_LAB_ENTRIES.has(useCase.slug) ? '2026-12-04' : undefined,
         useCase.labManifestUrl
           ? GUIDED_LAB_LAST_MODIFIED
-          : getUseCaseOverviewLastModified(useCase.slug, threeBodyPublished)
+          : getUseCaseOverviewLastModified(useCase.slug, threeBodyPublished, celestimoPublished)
       ),
       changeFrequency: 'monthly',
       priority: 0.7
