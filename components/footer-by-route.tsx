@@ -2,7 +2,7 @@
 
 import { usePathname } from 'next/navigation'
 import type { ReactNode } from 'react'
-import { usesContentPageDesign } from '@/lib/content-page-design'
+import { isTeamPage, usesContentPageDesign } from '@/lib/content-page-design'
 
 /** Opt reviewed pages into the compact Figma footer without changing other routes. */
 export function FooterByRoute({
@@ -15,6 +15,6 @@ export function FooterByRoute({
   children: ReactNode
 }) {
   const pathname = usePathname()
-  if (pathname === '/') return home
+  if (pathname === '/' || isTeamPage(pathname)) return home
   return usesContentPageDesign(pathname) ? content : children
 }

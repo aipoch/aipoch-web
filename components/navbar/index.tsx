@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { type ComponentProps, useEffect, useMemo, useRef, useState } from 'react'
 import { LogoIcon } from '@/components/svg-icons'
-import { usesContentPageDesign } from '@/lib/content-page-design'
+import { isTeamPage, usesContentPageDesign } from '@/lib/content-page-design'
 import { NAVIGATION_ENTRY_KEY } from '@/lib/navigation-entry'
 import { cn } from '@/lib/utils'
 import type { NavChild } from './navbar-data'
@@ -54,6 +54,7 @@ export function Navbar() {
   const isUseCasePage =
     pathname === '/open-science/use-cases' || pathname.startsWith('/open-science/use-cases/')
   const isContentPage = usesContentPageDesign(pathname)
+  const isTeam = isTeamPage(pathname)
   const activeGroupIds = useMemo(() => getActiveGroupIds(pathname), [pathname])
   const activeLinkHref = getActiveLinkHref(pathname)
   const [isOpen, setIsOpen] = useState(false)
@@ -156,13 +157,14 @@ export function Navbar() {
               !scrolled &&
                 '[--nav-bg:rgba(255,255,255,0.28)] [--nav-sheen:0.16] before:border-black/[.06]'
             ),
-        isContentPage && !scrolled && 'bg-[#f7f7f5] before:bg-[#f7f7f5] after:hidden'
+        isContentPage && !scrolled && 'bg-[#f7f7f5] before:bg-[#f7f7f5] after:hidden',
+        isTeam && !scrolled && 'bg-white before:bg-white after:hidden'
       )}
     >
       <nav
         className={cn(
           'relative z-[2] mx-auto flex w-full items-center justify-between px-4 py-5',
-          pathname === '/' || isContentPage
+          pathname === '/' || isContentPage || isTeam
             ? 'max-w-[1440px] sm:px-10 lg:px-16'
             : 'max-w-[1320px] sm:px-[clamp(16px,4vw,40px)]'
         )}
@@ -175,7 +177,7 @@ export function Navbar() {
         </Link>
 
         {/* Desktop mega navigation mirrors the reference menu while keeping project routes intact. */}
-        <div className="absolute inset-x-0 mx-auto hidden w-fit items-center gap-0.5 lg:flex">
+        <div className="absolute inset-x-0 mx-auto hidden w-fit items-center gap-0.5 whitespace-nowrap lg:flex">
           {navItems.map((item) => {
             if (item.type === 'link') {
               const isActive = activeLinkHref === item.href
@@ -191,8 +193,9 @@ export function Navbar() {
                   data-nav-plain-link=""
                   onMouseEnter={() => setOpenDesktopMenu(null)}
                   className={cn(
-                    'rounded-[8px] px-[13px] py-[9px] text-[13px] font-semibold leading-none transition-colors',
-                    isDark ? 'text-white/65 hover:text-white' : 'text-black/60 hover:text-black'
+                    'rounded-[8px] px-2 xl:px-[13px] py-[9px] text-[13px] font-semibold leading-none transition-colors',
+                    isDark ? 'text-white/65 hover:text-white' : 'text-black/60 hover:text-black',
+                    isTeam && isActive && 'text-inherit'
                   )}
                 >
                   {item.label}
@@ -209,7 +212,7 @@ export function Navbar() {
                   type="button"
                   data-testid={`desktop-nav-trigger-${item.id}`}
                   className={cn(
-                    'inline-flex items-center rounded-[8px] px-[13px] py-[9px] text-[13px] font-medium leading-none transition-colors',
+                    'inline-flex items-center rounded-[8px] px-2 xl:px-[13px] py-[9px] text-[13px] font-medium leading-none transition-colors',
                     isDark
                       ? 'text-white/65 hover:bg-white/[.12] hover:text-white'
                       : 'text-black/60 hover:bg-black/[0.06] hover:text-black'

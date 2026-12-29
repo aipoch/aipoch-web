@@ -115,7 +115,7 @@ describe('homepage GEO contracts', () => {
       dateTime: 'Aug 4, 2026',
       label: 'Aug 4, 2026'
     })
-    expect(webpage?.dateModified).toBe('2026-12-25T00:00:00.000Z')
+    expect(webpage?.dateModified).toBe('2026-12-25')
     expect(softwareApplication).toMatchObject({
       softwareVersion: 'v0.20.4',
       dateModified: '2026-08-04',
@@ -251,7 +251,7 @@ console.log(renderToStaticMarkup(await Home()))`
       description,
       '@id': 'https://aipoch.com/#webpage',
       url: 'https://aipoch.com',
-      dateModified: '2026-12-25T00:00:00.000Z',
+      dateModified: '2026-12-25',
       speakable: {
         '@type': 'SpeakableSpecification',
         cssSelector: ['[data-testid="spotlight-title"]', '[data-homepage-summary]']

@@ -94,7 +94,9 @@ export const navItems: NavItem[] = [
     ]
   },
   { type: 'link', label: 'Benchmark', href: '/benchmark/open-science' },
-  { type: 'link', label: 'Blog', href: '/blog' }
+  { type: 'link', label: 'Blog', href: '/blog' },
+  { type: 'link', label: 'Enterprise', href: '/enterprise' },
+  { type: 'link', label: 'Pricing', href: '/pricing' }
   // Community route code is retained, but the public entry is hidden while the page returns 404.
   // { type: 'link', label: 'Community', href: '/community' }
 ]

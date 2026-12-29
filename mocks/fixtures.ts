@@ -4,7 +4,18 @@ import type { BlogPostDetail } from '../service/blog'
 import type { CommentItem, PostDetail } from '../service/community'
 import type { OverallLeaderboardItem } from '../service/leaderboard-overall'
 import type { SkillDetail } from '../service/skills'
+import type { TeamBooking } from '../service/team-bookings'
 import manifestSample from './fixtures/use-case-manifest.json'
+
+export const teamBooking: TeamBooking = {
+  first_name: 'Jane',
+  last_name: 'Smith',
+  work_email: 'jane@example.org',
+  organization: 'Northlake Lab',
+  role: 'Research lead',
+  team_size: '11–50',
+  explore: 'Private model deployment'
+}
 
 export const githubRepositories: Record<string, { stargazers_count: number }> = {
   'open-science': { stargazers_count: 1234 },

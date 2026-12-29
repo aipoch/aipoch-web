@@ -1,9 +1,9 @@
 import { HttpResponse, type PathParams } from 'msw'
 
 // Every mocked response is uncached so scenario changes remain visible during development.
-export const json = (data: unknown, status = 200, msg = 'Success') =>
+export const json = (data: unknown, status = 200, msg = 'Success', code = status * 100) =>
   HttpResponse.json(
-    { code: status === 200 ? 20000 : status * 100, msg, data },
+    { code, msg, data },
     {
       status,
       headers: { 'Cache-Control': 'no-store', 'X-Aipoch-Mock': 'msw' }

@@ -46,7 +46,9 @@ describe('navbar', () => {
       'Use Cases',
       'Agent Skills',
       'Benchmark',
-      'Blog'
+      'Blog',
+      'Enterprise',
+      'Pricing'
     ])
     expect(html).toContain('href="/open-science/use-cases"')
     expect(html).toContain('href="/benchmark/open-science"')
@@ -131,7 +133,7 @@ describe('navbar', () => {
       /<a[^>]*href="\/open-science\/download"[^>]*>Download<\/a>/
     )?.[0]
 
-    expect(plainLinks).toHaveLength(5)
+    expect(plainLinks).toHaveLength(7)
     expect(plainLinks.every((link) => !link.includes('bg-'))).toBe(true)
     expect(plainLinks.every((link) => !link.includes('hover:bg-'))).toBe(true)
     expect(navbarSource).not.toContain("[&_a[aria-current='page']]")

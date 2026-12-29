@@ -1,6 +1,21 @@
 import { http } from 'msw'
-import { fixtureDate } from '../fixtures'
+import { bookingLimits, teamSizes } from '../../lib/team-booking'
+import { fixtureDate, teamBooking } from '../fixtures'
 import { json, missing, query, withRequest } from './shared'
+
+function invalidBookingField(input: Record<string, unknown>) {
+  const extra = Object.keys(input).find((key) => !Object.hasOwn(teamBooking, key))
+  if (extra !== undefined) return extra
+  for (const [field, limit] of Object.entries(bookingLimits)) {
+    const value = input[field]
+    const optional = field === 'role' || field === 'explore'
+    if (optional && value == null) continue
+    if (typeof value !== 'string' || (!optional && !value.trim()) || value.trim().length > limit)
+      return field
+    if (field === 'work_email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) return field
+  }
+  if (!teamSizes.some((size) => size === input.team_size)) return 'team_size'
+}
 
 /** Only the HTTP adapter owns these mutable values in development. */
 export const stateHandlers = (origin: string) => {
@@ -28,6 +43,28 @@ export const stateHandlers = (origin: string) => {
         const duplicate = members.has(email)
         members.add(email)
         return json({ message: duplicate ? 'Email already reserved.' : 'Email reserved.' })
+      })
+    ),
+    http.post(
+      `${origin}/api/v1/team-bookings`,
+      withRequest(async ({ request }) => {
+        const input = await request.json()
+        const field = invalidBookingField(input ?? {})
+        if (field !== undefined)
+          return json(
+            { errors: [{ loc: ['body', field], type: 'value_error' }] },
+            422,
+            'Invalid demo request',
+            422
+          )
+        const email = input.work_email.trim().toLowerCase()
+        if (email === 'rate-limit@example.org') {
+          const response = json(null, 429, 'Too many requests. Please try again later.', 429)
+          response.headers.set('Retry-After', '60')
+          return response
+        }
+        if (email === 'error@example.org') return json(null, 500, 'Mock submission failed.', 500)
+        return json({ message: 'Demo request received.' }, 201, 'Success', 20000)
       })
     ),
     http.get(

@@ -22,6 +22,7 @@ export const interceptionHandlers = (origin: string) => [
   // A single adapter owns manifest revisions and navigational image requests.
   http.all(`${origin}/use-case-manifest/*`, () => passthrough()),
   http.all(`${origin}/api/v1/members`, () => passthrough()),
+  http.all(`${origin}/api/v1/team-bookings`, () => passthrough()),
   http.all(`${origin}/api/v1/agent/:action`, () => passthrough()),
   ...fallbackHandlers(origin)
 ]
