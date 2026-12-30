@@ -126,6 +126,9 @@ test('exposes independently controllable Lab descriptor and entry responses', as
     )?.status
   ).toBe(200)
   expect((await getResponse(handlers, new Request(`${prefix}/lab.json`)))?.status).toBe(503)
+  const movie = await getResponse(handlers, new Request(`${prefix}/video.html`))
+  expect(movie?.status).toBe(200)
+  expect(await movie?.text()).toContain('<video controls')
   const entry = `${prefix}/index.html`
   for (const method of ['HEAD', 'GET']) {
     const response = await getResponse(handlers, new Request(entry, { method }))

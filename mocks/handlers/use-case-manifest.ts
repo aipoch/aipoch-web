@@ -4,6 +4,7 @@ import {
   guidedLabFixtures,
   labDescriptor,
   labDocument,
+  labFilm,
   labPreviewAsset,
   labScreenshot
 } from '../fixtures/guided-labs'
@@ -363,6 +364,7 @@ export const useCaseManifestHandlers = (origin: string) => {
               headers: { 'Content-Type': 'video/mp4' }
             })
           }
+          if (path === `${prefix}video.html`) return HttpResponse.html(labFilm)
           if (path === `${prefix}${labDescriptor.entry.file_name}`)
             return HttpResponse.html(labDocument, { headers: labEntryHeaders() })
         }

@@ -11,6 +11,9 @@ addEventListener('message', event => {
 });
 </script><script src="./project-dialog.js"></script></html>`
 
+export const labFilm = `<!doctype html><html lang="en"><title>Sample lab film</title>
+<video controls src="./introduction.mp4"></video></html>`
+
 export const labScreenshot =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 810"><rect width="1440" height="810" fill="#424240"/></svg>'
 

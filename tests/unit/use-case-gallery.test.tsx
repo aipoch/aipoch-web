@@ -170,7 +170,7 @@ test('server-renders the carousel from the catalog with covers and a slot for mi
     `href="/open-science/use-cases/research-1/open-lab?revision=${'b'.repeat(40)}"`
   )
   expect(carousel).toContain(
-    `href="/open-science/use-cases/no-cover/open-lab?revision=${'a'.repeat(40)}"`
+    `href="https://assets.example/labs/no-cover/experience/${'a'.repeat(40)}/video.html"`
   )
   expect(carousel).toContain('aria-label="Select No cover lab"')
   expect(
@@ -186,12 +186,12 @@ test('server-renders the carousel from the catalog with covers and a slot for mi
   expect(links.find((tag) => tag.includes('/research-2"'))).not.toContain('target="_blank"')
 })
 
-test('only published 3D Lab cards link directly to the scene, including beyond the carousel', async () => {
+test('links 3D Lab covers, captions and grid cards to the matching film in every gallery view', async () => {
   const base = 'https://assets.example/labs'
   const labs = entries.slice(0, 8).map((item) => ({
     ...item,
     catalogKey: '3-d-lab',
-    labManifestUrl: `${base}/${item.slug}/lab.json`
+    labManifestUrl: `${base}/${item.slug}/experience/${'c'.repeat(40)}/lab.json`
   }))
   result = [
     ...labs,
@@ -200,16 +200,22 @@ test('only published 3D Lab cards link directly to the scene, including beyond t
     { ...entries[10], catalogKey: 'ai-research' }
   ]
   for (const category of [undefined, '3-d-lab']) {
-    const [, grid] = (await render('2', category)).split('aria-label="Use case gallery"')
+    const [carousel, grid] = (await render('2', category)).split('aria-label="Use case gallery"')
     expect(grid.match(/data-testid="video-play-indicator"/g)).toHaveLength(labs.length)
     expect(grid).not.toContain('<video')
     expect(grid).not.toContain('/ipad.html')
-    for (const lab of labs) expect(grid).toContain(`href="${base}/${lab.slug}/index.html"`)
+    expect(grid).not.toContain('/index.html')
+    for (const lab of labs) {
+      const href = `href="${base}/${lab.slug}/experience/${'c'.repeat(40)}/video.html"`
+      expect(grid).toContain(href)
+      expect(carousel).toContain(href)
+    }
+    expect(carousel.match(/research-1\/experience\/[a-f0-9]{40}\/video\.html/g)).toHaveLength(2)
     expect(grid).toContain('href="/open-science/use-cases/research-9"')
     if (!category) {
       expect(grid).toContain('href="/open-science/use-cases/research-10"')
       expect(grid).toContain('href="/open-science/use-cases/research-11"')
-      expect(grid).not.toContain(`${base}/other/index.html`)
+      expect(grid).not.toContain(`${base}/other/video.html`)
     }
   }
 })
