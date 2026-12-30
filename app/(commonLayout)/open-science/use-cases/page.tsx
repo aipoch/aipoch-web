@@ -4,7 +4,6 @@ import { JsonLd } from '@/components/json-ld'
 import { AIPOCH_WEBSITE_ID } from '@/lib/aipoch-organization'
 import { SITE_DOMAIN } from '@/lib/config'
 import { createPageMetadata } from '@/lib/page-metadata'
-import { guidedLabEntryUrl } from '@/lib/use-case-manifest'
 import { fetchUseCaseList } from '@/service/open-science-use-cases.server'
 import { LabCarousel } from './_components/lab-carousel'
 import { UseCaseCategories } from './_components/use-case-categories'
@@ -14,6 +13,12 @@ import { getUseCaseGalleryPage, USE_CASE_BATCH_SIZE } from './_components/use-ca
 const headingClass = 'font-[Georgia,serif] font-normal tracking-normal'
 /** Shared surface for the gallery grid and bottom CTA. */
 const surfaceClass = 'bg-[#f7f7f5]'
+
+// Gallery navigation opens the film. Case detail pages keep the interactive scene.
+const labVideoUrl = (catalogKey?: string, labManifestUrl?: string) =>
+  catalogKey === '3-d-lab' && labManifestUrl
+    ? new URL('video.html', labManifestUrl).href
+    : undefined
 
 const pageTitle = 'Open-Science Use Cases | AIPOCH'
 const pageDescription =
@@ -58,8 +63,18 @@ type PageProps = {
 export default async function OpenScienceUseCasesPage({ searchParams }: PageProps) {
   const params = await searchParams
   const useCases = await fetchUseCaseList()
-  const labs = (useCases ?? []).flatMap(({ labManifestUrl, slug, title, preview }) =>
-    labManifestUrl ? [{ slug, title, labManifestUrl, cover: preview?.image }] : []
+  const labs = (useCases ?? []).flatMap(({ catalogKey, labManifestUrl, slug, title, preview }) =>
+    labManifestUrl
+      ? [
+          {
+            slug,
+            title,
+            labManifestUrl,
+            cover: preview?.image,
+            videoUrl: labVideoUrl(catalogKey, labManifestUrl)
+          }
+        ]
+      : []
   )
   const loadFailed = useCases === null
 
@@ -159,10 +174,7 @@ export default async function OpenScienceUseCasesPage({ searchParams }: PageProp
                   catalogKey === '3-d-lab' && labManifestUrl
                     ? new URL('introduction.mp4', labManifestUrl).href
                     : undefined,
-                href:
-                  catalogKey === '3-d-lab' && labManifestUrl
-                    ? guidedLabEntryUrl(labManifestUrl)
-                    : `/open-science/use-cases/${slug}`,
+                href: labVideoUrl(catalogKey, labManifestUrl) ?? `/open-science/use-cases/${slug}`,
                 video
               })
             )}

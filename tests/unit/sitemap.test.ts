@@ -127,7 +127,7 @@ describe('sitemap', () => {
       ['/open-science/use-cases/how-far-has-ai-drug-discovery-really-gotten', '2026-12-24'],
       ['/open-science/use-cases/99-pure-does-molecular-handedness-matter', '2026-12-24'],
       ['/open-science/use-cases/99-pure-does-molecular-handedness-matter/replay', '2026-12-24'],
-      ['/open-science/use-cases', '2026-12-10'],
+      ['/open-science/use-cases', '2026-12-30'],
       ['/open-science/use-cases/invariant-subspace-laboratory', '2026-12-10'],
       ['/open-science/use-cases/invariant-subspace-laboratory/replay', '2026-12-24'],
       ['/open-science/use-cases/a-million-examples-is-that-a-proof', '2026-12-24'],
@@ -158,7 +158,7 @@ describe('sitemap', () => {
       )
     }
   })
-  test('dates the gallery, Three-Body and changed recommendations only after publication', async () => {
+  test('preserves the later gallery date when Three-Body is published', async () => {
     const { default: sitemap } = await import('../../app/sitemap')
     const root = `${siteDomain}/open-science/use-cases`
     const before = await sitemap()
@@ -171,8 +171,7 @@ describe('sitemap', () => {
           route.url.startsWith(root) &&
           route.lastModified?.valueOf() === new Date('2026-12-22').valueOf()
       )
-      expect(changed.map((route) => route.url.slice(root.length)).sort()).toEqual([
-        '',
+      expect(changed.map((route) => route.url.slice(root.length))).toEqual([
         '/three-body-observatory'
       ])
       expect(
@@ -203,7 +202,6 @@ describe('sitemap', () => {
         .map(({ url }) => url.slice(root.length))
         .sort()
       expect(changed).toEqual([
-        '',
         '/99-pure-does-molecular-handedness-matter',
         '/celestimo',
         '/celestimo/replay',

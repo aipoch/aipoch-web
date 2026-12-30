@@ -52,6 +52,18 @@ const renderedHtml = async (response: Response) =>
     .transform(response)
     .text()
 
+const labLinks = (film: string) => {
+  const match = new URL(film).pathname.match(/\/([^/]+)\/experience\/([a-f0-9]{40})\/video\.html$/)
+  if (!match) throw new Error(`Expected a published lab film, received ${film}`)
+  const [, slug, revision] = match
+  const detail = `/open-science/use-cases/${slug}`
+  return {
+    detail,
+    media: `${detail}/lab-media?revision=${revision}`,
+    launch: `${detail}/open-lab?revision=${revision}`
+  }
+}
+
 let launcher: ReturnType<typeof Bun.spawn>
 let web: string
 let api: string
@@ -97,7 +109,7 @@ afterAll(async () => {
 }, 15000)
 
 describe('mock development end to end', () => {
-  test('opens a manifest lab and restores its verified package after refresh', async () => {
+  test('opens the film from the carousel and restores the verified package on the case page', async () => {
     const controls = `${api}/__mock/use-case-manifest`
     const update = (body: object) => fetch(controls, { method: 'PUT', body: JSON.stringify(body) })
     const browser = await chromium.launch()
@@ -129,7 +141,8 @@ describe('mock development end to end', () => {
         'data-loaded',
         'true'
       )
-      expect(mediaRequests).toEqual([`${first}/lab-media?revision=${'a'.repeat(40)}`])
+      if (!first) throw new Error('Missing first film')
+      expect(mediaRequests).toEqual([labLinks(first).media])
       expect(await stats()).toMatchObject({ labDescriptorRequests: 1, labHeadRequests: 0 })
       const consent = page.getByRole('button', { name: 'Reject non-essential' })
       if (await consent.isVisible()) await consent.click()
@@ -147,19 +160,14 @@ describe('mock development end to end', () => {
       await side.focus()
       await side.press('Enter')
       await browserExpect(active).toHaveAttribute('href', destination)
-      await browserExpect(caption).toHaveAttribute(
-        'href',
-        new URL(destination, web).pathname.replace(/\/open-lab$/, '')
-      )
+      await browserExpect(caption).toHaveAttribute('href', destination)
+      await browserExpect(caption).toHaveAttribute('target', '_blank')
       const activeTitle = await caption.getAttribute('title')
       if (!activeTitle) throw new Error('Missing active project title')
       const listCard = page
         .getByRole('region', { name: 'Use case gallery' })
         .getByRole('link', { name: activeTitle, exact: true })
-      await browserExpect(listCard).toHaveAttribute(
-        'href',
-        /\/experience\/[a-f0-9]{40}\/index\.html$/
-      )
+      await browserExpect(listCard).toHaveAttribute('href', destination)
       await browserExpect(listCard).toHaveAttribute('target', '_blank')
       const screenshot = active.locator('img[src$="/lab-opening.svg"]')
       await browserExpect(screenshot).toHaveAttribute('data-loaded', 'true')
@@ -170,10 +178,13 @@ describe('mock development end to end', () => {
       const opened = page.waitForEvent('popup')
       await active.getByText('Explore', { exact: true }).click()
       const labPage = await opened
-      await browserExpect(labPage).toHaveURL(
-        `${web}${new URL(destination, web).pathname.replace(/\/open-lab$/, '')}?labRevision=${'a'.repeat(40)}`
-      )
+      await browserExpect(labPage).toHaveURL(destination)
+      await browserExpect(labPage.locator('video')).toBeVisible()
       await browserExpect(page).toHaveURL(gallery)
+      await labPage.goto(web + labLinks(destination).launch)
+      await browserExpect(labPage).toHaveURL(
+        `${web}${labLinks(destination).detail}?labRevision=${'a'.repeat(40)}`
+      )
       const initial = (await stats()).packageRequests
       const promptRequests: string[] = []
       labPage.on('request', (request) => {
@@ -242,7 +253,7 @@ describe('mock development end to end', () => {
     }
   }, 90000)
 
-  test('opens a versioned standalone lab directly and keeps its project on the case page', async () => {
+  test('opens the film without JavaScript and keeps the interactive lab on the case page', async () => {
     const controls = `${api}/__mock/use-case-manifest`
     const update = (mode: string) =>
       fetch(controls, {
@@ -259,23 +270,24 @@ describe('mock development end to end', () => {
       const page = await browser.newPage({ reducedMotion: 'reduce' })
       await page.goto(gallery)
       const region = page.getByRole('region', { name: 'Guided 3D labs' })
-      const detail = await region.getByRole('heading').getByRole('link').getAttribute('href')
-      if (!detail) throw new Error('Missing lab detail link')
-      const route = `${detail}/open-lab?revision=${'b'.repeat(40)}`
-      await browserExpect(region.locator('[data-slot="0"]')).toHaveAttribute('href', route)
+      const url = await region.getByRole('heading').getByRole('link').getAttribute('href')
+      if (!url) throw new Error('Missing lab film link')
+      const { detail, launch } = labLinks(url)
+      expect(url).toEndWith(`/experience/${'b'.repeat(40)}/video.html`)
+      await browserExpect(region.locator('[data-slot="0"]')).toHaveAttribute('href', url)
       const crawler = await browser.newPage({ javaScriptEnabled: false })
       await crawler.goto(gallery)
       const openWithoutJavaScript = crawler.waitForEvent('popup')
       await crawler.locator('[data-slot="0"]').click()
       const rawLab = await openWithoutJavaScript
-      await browserExpect(rawLab).toHaveURL(/\/experience\/[a-f0-9]{40}\/index\.html$/)
-      const url = rawLab.url()
+      await browserExpect(rawLab).toHaveURL(url)
+      await browserExpect(rawLab.locator('video')).toBeVisible()
       await crawler.context().close()
       await page.goto(new URL(detail, web).href)
       await browserExpect(page.locator('main iframe')).toHaveCount(0)
       await browserExpect(
         page.getByRole('link', { name: 'Open 3D lab in a new tab' })
-      ).toHaveAttribute('href', url ?? '')
+      ).toHaveAttribute('href', new URL('index.html', url).href)
       await page.getByRole('button', { name: 'Project', exact: true }).click()
       await browserExpect(page.getByRole('button', { name: 'Download .science' })).toBeVisible()
 
@@ -309,7 +321,9 @@ describe('mock development end to end', () => {
       const standalone = await opened
       await browserExpect(standalone).toHaveURL(url)
       await browserExpect(page).toHaveURL(`${gallery}?category=3-d-lab`)
-      await standalone.waitForLoadState('load')
+      await browserExpect(standalone.locator('video')).toBeVisible()
+      await standalone.goto(web + launch)
+      await browserExpect(standalone).toHaveURL(new URL('index.html', url).href)
       await standalone.getByRole('button', { name: 'Open project' }).click()
       const dialog = standalone.getByRole('dialog')
       await browserExpect(dialog.getByLabel('Agent import prompt')).toHaveValue(
@@ -391,14 +405,13 @@ describe('mock development end to end', () => {
       const { labDescriptorRequests, labHeadRequests } = await stats()
       expect(labDescriptorRequests).toBe(2)
       expect(labHeadRequests).toBe(0)
-      const href = html.match(/href="([^"]+\/open-lab\?revision=[a-f0-9]{40})"/)?.[1]
-      if (!href) throw new Error('Missing Lab launch link')
-      const detail = await fetch(web + href)
+      const film = html.match(/href="([^"]+\/experience\/[a-f0-9]{40}\/video\.html)"/)?.[1]
+      if (!film) throw new Error('Missing Lab film link')
+      expect((await fetch(film)).status).toBe(200)
+      const detail = await fetch(web + labLinks(film).launch)
       expect(detail.redirected).toBe(true)
       expect(detail.status).toBe(200)
-      expect(new URL(detail.url).pathname).toBe(
-        new URL(href, web).pathname.replace(/\/open-lab$/, '')
-      )
+      expect(new URL(detail.url).pathname).toBe(labLinks(film).detail)
       expect(await renderedHtml(detail)).toContain('id="lab-project-title"')
       expect((await stats()).labHeadRequests).toBe(1)
     } finally {
@@ -440,7 +453,7 @@ describe('mock development end to end', () => {
       const caption = carousel.getByRole('heading').getByRole('link')
       const first = await caption.getAttribute('href')
       if (!first) throw new Error('Missing first Lab link')
-      const firstMedia = `${first}/lab-media?revision=${'a'.repeat(40)}`
+      const firstMedia = labLinks(first).media
       await browserExpect(caption).not.toHaveAttribute('href', first, { timeout: 7000 })
       // Keep the first response pending until the second slide has displayed its own screenshot.
       await carousel.hover()
@@ -471,7 +484,7 @@ describe('mock development end to end', () => {
       expect(result.ok).toBe(true)
       await browserExpect
         .poll(async () =>
-          (await renderedHtml(await fetch(gallery))).includes(`open-lab?revision=${revision}`)
+          (await renderedHtml(await fetch(gallery))).includes(`/experience/${revision}/video.html`)
         )
         .toBe(true)
     }
@@ -485,9 +498,10 @@ describe('mock development end to end', () => {
       const card = page.getByTestId('use-case-grid').getByRole('link').first()
       const publishedEntry = await card.getAttribute('href')
       if (!publishedEntry) throw new Error('Missing published entry')
-      expect(publishedEntry).toContain(`/experience/${oldRevision}/`)
-      const launch = await page.locator('[data-slot="0"]').getAttribute('href')
-      if (!launch) throw new Error('Missing versioned Lab link')
+      expect(publishedEntry).toEndWith(`/experience/${oldRevision}/video.html`)
+      const active = page.locator('[data-slot="0"]')
+      await browserExpect(active).toHaveAttribute('href', publishedEntry)
+      const { launch } = labLinks(publishedEntry)
       const beforeUpdate = await fetch(web + launch, { redirect: 'manual' })
       const fallback = beforeUpdate.headers.get('location')
       if (!fallback) throw new Error('Missing Lab fallback redirect')
@@ -508,6 +522,7 @@ describe('mock development end to end', () => {
       await browserExpect(card.locator('video')).toHaveCount(0)
       await browserExpect(card.locator('img')).toBeVisible()
       await browserExpect(card).toHaveAttribute('href', publishedEntry)
+      await browserExpect(active).toHaveAttribute('href', publishedEntry)
       const conflict = await fetch(web + launch)
       expect(conflict.status).toBe(409)
       expect(await conflict.text()).toContain('Open the case details')

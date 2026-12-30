@@ -8,7 +8,13 @@ import { guidedLabActionPath } from '@/lib/use-case-lab-url'
 import styles from './lab-carousel.module.css'
 import { useLabMedia } from './use-lab-media'
 
-type Card = { slug: string; title: string; labManifestUrl: string; cover?: string }
+type Card = {
+  slug: string
+  title: string
+  labManifestUrl: string
+  cover?: string
+  videoUrl?: string
+}
 
 function LabCarouselImage({ src, screenshot = false }: { src: string; screenshot?: boolean }) {
   const [loaded, setLoaded] = useState(false)
@@ -49,7 +55,7 @@ export function LabCarousel({ labs }: { labs: Card[] }) {
   }, [count, hovered, keyboardFocus, reduced])
 
   if (!active) return null
-  const href = `/open-science/use-cases/${active.slug}`
+  const href = active.videoUrl ?? `/open-science/use-cases/${active.slug}`
   const radius = Math.min(2, Math.floor(count / 2))
   const right = Math.min(2, count - 1 - radius)
   // Keep neighbors mounted outside the visible slots as the ring crosses either end.
@@ -88,7 +94,7 @@ export function LabCarousel({ labs }: { labs: Card[] }) {
           return (
             <a
               key={position + offset}
-              href={guidedLabActionPath(lab.slug, 'open-lab', lab.labManifestUrl)}
+              href={lab.videoUrl ?? guidedLabActionPath(lab.slug, 'open-lab', lab.labManifestUrl)}
               target="_blank"
               rel="noopener"
               className={styles.card}
